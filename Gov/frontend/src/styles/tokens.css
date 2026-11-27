@@ -1,0 +1,83 @@
+:root {
+  /* Neutral ramp — Warm limestone drafting paper & slate ink */
+  --bg-page: #f6f5f1;
+  --bg-sidebar: #efeee9;
+  --bg-surface: #ffffff;
+  --bg-raised: #f0efe9;
+  --bg-inset: #e7e5de;
+  --bg-dark: #16171a;
+  --bg-dark-raised: #222428;
+
+  /* Text roles — 3 deliberate tiers */
+  --text-primary: #16171a;
+  --text-secondary: #4e5259;
+  --text-muted: #6c7078;
+  --text-inverse: #f6f5f1;
+  --text-inverse-muted: #a3a6ad;
+
+  /* Hairlines & borders */
+  --border: rgba(22, 23, 26, 0.09);
+  --border-strong: rgba(22, 23, 26, 0.16);
+  --border-inverse: rgba(246, 245, 241, 0.12);
+
+  /* Accent — Municipal Cobalt */
+  --accent: #1b4d89;
+  --accent-hover: #153e6f;
+  --accent-subtle: #edf2f8;
+  --accent-border: rgba(27, 77, 137, 0.22);
+
+  /* Toned semantic status colors */
+  --positive: #157347;
+  --positive-bg: #eef7f2;
+  --positive-border: rgba(21, 115, 71, 0.2);
+
+  --warning: #9a5b13;
+  --warning-bg: #fbf5eb;
+  --warning-border: rgba(154, 91, 19, 0.22);
+
+  --danger: #b42318;
+  --danger-bg: #fdf1f0;
+  --danger-border: rgba(180, 35, 24, 0.2);
+
+  --info: #1b4d89;
+  --info-bg: #edf2f8;
+  --info-border: rgba(27, 77, 137, 0.2);
+
+  /* Typography */
+  --font-sans: 'IBM Plex Sans', 'Noto Sans Devanagari', 'Noto Sans Kannada', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Spacing scale (4px grid) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+  --space-24: 96px;
+  --space-32: 128px;
+
+  /* Radii & nested radius scale */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  /* Neutral shadows (light mode only) */
+  --shadow-xs: 0 1px 2px rgba(22, 23, 26, 0.05);
+  --shadow-sm: 0 2px 6px rgba(22, 23, 26, 0.05);
+  --shadow-md: 0 8px 24px rgba(22, 23, 26, 0.07);
+  --shadow-lg: 0 16px 40px rgba(22, 23, 26, 0.1);
+
+  /* Motion — single ease-out curve */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 150ms;
+  --duration-menu: 180ms;
+  --duration-enter: 340ms;
+}
