@@ -45,6 +45,7 @@ def classify_image(image_path, categories):
             'Garbage': 'a photo of a pile of garbage, trash, litter, or waste on the street',
             'Sewage': 'a photo of an overflowing sewage drain, manhole, or dirty water drainage',
             'Electricity': 'a photo of a broken street light, leaning electric pole, or damaged power lines',
+            'Water Supply': 'a photo of a leaking municipal water pipe, burst water main, or flooded supply line',
             'Relevant': 'a real photo of a civil infrastructure issue or urban problem',
             'Irrelevant': 'a photo of a pet, person, indoor furniture, food, or something unrelated to civil issues',
             'Authentic': 'a real, original photo taken with a mobile phone camera',

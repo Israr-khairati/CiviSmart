@@ -52,10 +52,10 @@ def get_unified_model():
                 current_model_path = SECONDARY_MODEL_PATH
             
             if current_model_path:
-                print(f"DEBUG: Pre-loading unified model at {current_model_path}")
+                print(f"DEBUG: Pre-loading unified model at {current_model_path}", file=sys.stderr)
                 UNIFIED_MODEL = tf.keras.models.load_model(current_model_path)
         except Exception as e:
-            print(f"DEBUG: Error pre-loading unified model: {e}")
+            print(f"DEBUG: Error pre-loading unified model: {e}", file=sys.stderr)
     return UNIFIED_MODEL
 
 def get_individual_model(category):
@@ -72,10 +72,10 @@ def get_individual_model(category):
             path = os.path.join(os.path.dirname(__file__), filename)
             if os.path.exists(path):
                 try:
-                    print(f"DEBUG: Pre-loading individual model for {category}: {filename}")
+                    print(f"DEBUG: Pre-loading individual model for {category}: {filename}", file=sys.stderr)
                     INDIVIDUAL_MODELS[category] = tf.keras.models.load_model(path)
                 except Exception as e:
-                    print(f"DEBUG: Error pre-loading individual model {category}: {e}")
+                    print(f"DEBUG: Error pre-loading individual model {category}: {e}", file=sys.stderr)
     return INDIVIDUAL_MODELS.get(category)
 
 def check_relevance(image_path):
@@ -98,18 +98,15 @@ def check_relevance(image_path):
         preds = model.predict(img, verbose=0)
         decoded = decode_predictions(preds, top=5)[0]
         
-        # List of ImageNet keywords that are definitely NOT civil issues
+        # List of ImageNet keywords that are clearly unrelated to civic outdoor scenes
         irrelevant_keywords = [
             'dog', 'cat', 'puppy', 'kitten', 'animal', 'pet', 'hound', 'terrier', 'retriever',
             'spaniel', 'shepherd', 'collie', 'pug', 'bulldog', 'beagle', 'poodle',
             'dalmatian', 'chihuahua', 'pomeranian', 'samoyed', 'husky', 'mastiff',
-            'bird', 'fish', 'insect', 'toy', 'furniture', 'person', 'face',
-            'man', 'woman', 'child', 'baby', 'food', 'fruit', 'vegetable',
-            'flower', 'plant', 'tree', 'forest', 'jungle', 'mammal', 'wildlife',
-            'indoor', 'room', 'bedroom', 'kitchen', 'living_room',
-            'office', 'desk', 'computer', 'laptop', 'phone',
-            'car', 'bus', 'truck', 'vehicle', 'automobile', 'racing car',
-            'bicycle', 'bike', 'motorcycle', 'scooter'
+            'bird', 'fish', 'insect', 'toy', 'furniture', 'face',
+            'food', 'fruit', 'vegetable', 'wildlife',
+            'bedroom', 'kitchen', 'living_room',
+            'office', 'desk', 'computer', 'laptop', 'phone'
         ]
         
         # Check if top predictions contain any irrelevant keywords
@@ -120,7 +117,7 @@ def check_relevance(image_path):
                 label_str = label.decode('utf-8')
             label_lower = str(label_str).lower().replace('_', ' ')
             
-            print(f"DEBUG: Top prediction: {label_lower} ({confidence:.2f})")
+            print(f"DEBUG: Top prediction: {label_lower} ({confidence:.2f})", file=sys.stderr)
             
             if any(k in label_lower for k in irrelevant_keywords):
                 # If an irrelevant object is found, apply an extremely heavy penalty
@@ -129,12 +126,12 @@ def check_relevance(image_path):
                     # Exponential penalty for animals/irrelevant objects
                     penalty = confidence * 10.0 # Increased penalty from 5.0
                     relevance = float(max(0.0, 1.0 - penalty))
-                    print(f"🚨 DEBUG: Detected irrelevant object: {label_lower} ({confidence:.2f}) -> Relevance: {relevance:.2f}")
+                    print(f"DEBUG: Detected irrelevant object: {label_lower} ({confidence:.2f}) -> Relevance: {relevance:.2f}", file=sys.stderr)
                     return relevance
         
         return 1.0
     except Exception as e:
-        print(f"DEBUG: Relevance check error: {e}")
+        print(f"DEBUG: Relevance check error: {e}", file=sys.stderr)
         return 1.0
 
 def build_model():
@@ -199,9 +196,9 @@ def get_predictions(image_path):
             if max_score > 0.85:
                 return results
             
-            print(f"DEBUG: Unified model confidence low ({max_score:.2f}). Trying individual models.")
+            print(f"DEBUG: Unified model confidence low ({max_score:.2f}). Trying individual models.", file=sys.stderr)
         except Exception as e:
-            print(f"DEBUG: Error during inference with unified model: {e}")
+            print(f"DEBUG: Error during inference with unified model: {e}", file=sys.stderr)
             
     # Fallback to individual models if unified model doesn't exist or confidence is low
     for cat in CLASSES:
@@ -216,7 +213,7 @@ def get_predictions(image_path):
                 p = m.predict(img_small, verbose=0)
                 results[cat] = float(p[0][0])
             except Exception as e:
-                print(f"DEBUG: Error during inference with individual model {cat}: {e}")
+                print(f"DEBUG: Error during inference with individual model {cat}: {e}", file=sys.stderr)
                 results[cat] = 0.0
                 
     return results

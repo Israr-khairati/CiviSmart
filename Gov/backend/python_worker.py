@@ -208,23 +208,24 @@ class PythonWorker:
             line = sys.stdin.readline()
             if not line:
                 break
-            
+
+            request_id = None
             try:
                 request = json.loads(line)
                 task = request.get('task')
                 request_id = request.get('id')
-                
+
                 result = {"id": request_id, "success": False}
-                
+
                 if task == 'image_verify':
                     result['scores'] = self.process_image_verification(
-                        request.get('image_path'), 
+                        request.get('image_path'),
                         request.get('categories', [])
                     )
                     result['success'] = True
                 elif task == 'analyze_image':
                     result['analysis'] = self.process_full_analysis(
-                        request.get('image_path'), 
+                        request.get('image_path'),
                         request.get('categories', [])
                     )
                     result['success'] = True
@@ -235,7 +236,7 @@ class PythonWorker:
                     if 'nlp_service' in self.models:
                         nlp = self.models['nlp_service']
                         result['response'] = nlp.get_response(
-                            request.get('query'), 
+                            request.get('query'),
                             request.get('context', "")
                         )
                         result['success'] = True
@@ -246,11 +247,11 @@ class PythonWorker:
                     result['pong'] = True
                 else:
                     result['error'] = "Unknown task"
-                
+
                 print(json.dumps(result), flush=True)
-                
+
             except Exception as e:
-                print(json.dumps({"error": str(e)}), flush=True)
+                print(json.dumps({"id": request_id, "success": False, "error": str(e)}), flush=True)
 
 if __name__ == "__main__":
     worker = PythonWorker()

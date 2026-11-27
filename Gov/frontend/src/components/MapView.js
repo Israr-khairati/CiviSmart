@@ -1,5 +1,60 @@
 import React, { useEffect, useRef } from 'react';
 
+function buildPopupElement(c) {
+  const root = document.createElement('div');
+  root.style.minWidth = '200px';
+  root.style.fontFamily = "'IBM Plex Sans', sans-serif";
+  root.style.color = '#16171a';
+
+  const catEl = document.createElement('div');
+  catEl.style.fontWeight = '500';
+  catEl.style.fontSize = '14px';
+  catEl.textContent = c.category || 'Issue';
+  root.appendChild(catEl);
+
+  if (c.description) {
+    const descEl = document.createElement('p');
+    descEl.style.margin = '6px 0 0';
+    descEl.style.color = '#4e5259';
+    descEl.style.fontSize = '12px';
+    descEl.style.lineHeight = '1.4';
+    const text = String(c.description);
+    descEl.textContent = text.length > 100 ? `${text.substring(0, 100)}...` : text;
+    root.appendChild(descEl);
+  }
+
+  const metaRow = document.createElement('div');
+  metaRow.style.display = 'flex';
+  metaRow.style.justifyContent = 'space-between';
+  metaRow.style.alignItems = 'center';
+  metaRow.style.marginTop = '8px';
+  metaRow.style.gap = '8px';
+
+  const priorityEl = document.createElement('span');
+  priorityEl.style.fontSize = '12px';
+  priorityEl.style.fontWeight = '500';
+  priorityEl.style.color =
+    c.priority === 'High' ? '#b42318' : c.priority === 'Medium' ? '#9a5b13' : '#4e5259';
+  priorityEl.textContent = `${c.priority || 'Medium'} priority`;
+
+  const statusEl = document.createElement('span');
+  statusEl.style.padding = '2px 8px';
+  statusEl.style.borderRadius = '4px';
+  statusEl.style.fontSize = '12px';
+  statusEl.style.fontWeight = '500';
+  statusEl.style.backgroundColor =
+    c.status === 'Resolved' ? '#eef7f2' : c.status === 'In Progress' ? '#edf2f8' : '#fbf5eb';
+  statusEl.style.color =
+    c.status === 'Resolved' ? '#157347' : c.status === 'In Progress' ? '#1b4d89' : '#9a5b13';
+  statusEl.textContent = c.status || 'Pending';
+
+  metaRow.appendChild(priorityEl);
+  metaRow.appendChild(statusEl);
+  root.appendChild(metaRow);
+
+  return root;
+}
+
 const MapView = ({ complaints, selectedComplaint = null, height = '360px' }) => {
   const mapRef = useRef(null);
   const mapInstance = useRef(null);
@@ -16,36 +71,25 @@ const MapView = ({ complaints, selectedComplaint = null, height = '360px' }) => 
         hasInitialFit.current = true;
       });
 
-      const googleStreets = window.L.tileLayer('http://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
-        maxZoom: 20,
-        subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
-        attribution: 'Map data &copy; Google',
-      });
-
-      const googleHybrid = window.L.tileLayer('http://{s}.google.com/vt/lyrs=s,h&x={x}&y={y}&z={z}', {
-        maxZoom: 20,
-        subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
-        attribution: 'Map data &copy; Google',
-      });
-
-      const googleSat = window.L.tileLayer('http://{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {
-        maxZoom: 20,
-        subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
-        attribution: 'Map data &copy; Google',
-      });
-
       const osm = window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
         attribution: '&copy; OpenStreetMap contributors',
       });
 
-      googleStreets.addTo(mapInstance.current);
+      const cartoStreets = window.L.tileLayer(
+        'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+        {
+          maxZoom: 20,
+          attribution: '&copy; OpenStreetMap &copy; CARTO',
+        }
+      );
+
+      osm.addTo(mapInstance.current);
 
       window.L.control
         .layers({
-          'Google Streets': googleStreets,
-          'Google Hybrid': googleHybrid,
-          'Google Satellite': googleSat,
           OpenStreetMap: osm,
+          'Street Voyager': cartoStreets,
         })
         .addTo(mapInstance.current);
     }
@@ -61,36 +105,16 @@ const MapView = ({ complaints, selectedComplaint = null, height = '360px' }) => 
     markersRef.current = {};
 
     const validComplaints = (complaints || []).filter(
-      (c) => c.location && c.location.latitude && c.location.longitude
+      (c) => c.location && Number.isFinite(c.location.latitude) && Number.isFinite(c.location.longitude)
     );
 
     if (validComplaints.length > 0) {
       const markers = [];
       validComplaints.forEach((c) => {
-        const priorityColor =
-          c.priority === 'High' ? '#b42318' : c.priority === 'Medium' ? '#9a5b13' : '#4e5259';
-        const statusBg =
-          c.status === 'Resolved' ? '#eef7f2' : c.status === 'In Progress' ? '#edf2f8' : '#fbf5eb';
-        const statusText =
-          c.status === 'Resolved' ? '#157347' : c.status === 'In Progress' ? '#1b4d89' : '#9a5b13';
-
+        // Construct popup strictly using textContent nodes to prevent stored XSS
+        const popupNode = buildPopupElement(c);
         const marker = L.marker([c.location.latitude, c.location.longitude])
-          .bindPopup(`
-            <div style="min-width: 200px; font-family: 'IBM Plex Sans', sans-serif; color: #16171a;">
-              <div style="font-weight: 500; font-size: 14px;">${c.category}</div>
-              ${
-                c.description
-                  ? `<p style="margin: 6px 0 0; color: #4e5259; font-size: 12px; line-height: 1.4;">${c.description.substring(0, 100)}${
-                      c.description.length > 100 ? '...' : ''
-                    }</p>`
-                  : ''
-              }
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 8px; gap: 8px;">
-                <span style="font-size: 12px; font-weight: 500; color: ${priorityColor};">${c.priority || 'Medium'} priority</span>
-                <span style="padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 500; background-color: ${statusBg}; color: ${statusText};">${c.status}</span>
-              </div>
-            </div>
-          `)
+          .bindPopup(popupNode)
           .addTo(map);
         markers.push(marker);
         markersRef.current[c._id] = marker;

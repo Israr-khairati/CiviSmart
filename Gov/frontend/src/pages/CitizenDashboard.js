@@ -1,6 +1,5 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import axios from 'axios';
 import { io } from 'socket.io-client';
 import { useTranslation } from 'react-i18next';
 import {
@@ -21,6 +20,8 @@ import {
   X,
   Wrench,
   Clock,
+  Lock,
+  Trash2,
 } from 'lucide-react';
 import AppShell from '../components/AppShell';
 import { StatusTag, CategoryLabel } from '../components/StatusPill';
@@ -28,6 +29,15 @@ import MapPicker from '../components/MapPicker';
 import MapView from '../components/MapView';
 import Chatbot from '../components/Chatbot';
 import LanguageSelector from '../components/LanguageSelector';
+import ConfirmModal from '../components/ConfirmModal';
+import api, { SOCKET_URL, getMediaUrl } from '../config/api';
+import {
+  readSessionUser,
+  writeSessionUser,
+  clearSessionUser,
+  readSafeJson,
+  writeSafeJson,
+} from '../utils/storage';
 
 const compressImage = (file, maxWidth = 800, maxHeight = 800, quality = 0.7) => {
   return new Promise((resolve, reject) => {
@@ -76,11 +86,10 @@ const compressImage = (file, maxWidth = 800, maxHeight = 800, quality = 0.7) => 
 };
 
 const CitizenDashboard = () => {
-  const API_BASE_URL = 'http://localhost:5005';
   const { t } = useTranslation();
   const navigate = useNavigate();
 
-  const [userInfo, setUserInfo] = useState(null);
+  const [userInfo, setUserInfo] = useState(() => readSessionUser());
   const [complaints, setComplaints] = useState([]);
   const [publicComplaints, setPublicComplaints] = useState([]);
   const [showModal, setShowModal] = useState(false);
@@ -91,14 +100,14 @@ const CitizenDashboard = () => {
   const [feedbackComment, setFeedbackComment] = useState('');
   const [selectedComplaintForFeedback, setSelectedComplaintForFeedback] = useState(null);
   const [activeTab, setActiveTab] = useState('Home');
-  const [lastViewedNotifications, setLastViewedNotifications] = useState(
-    localStorage.getItem('lastViewedNotifications')
-      ? new Date(localStorage.getItem('lastViewedNotifications'))
-      : new Date(0)
-  );
+  const [lastViewedNotifications, setLastViewedNotifications] = useState(() => {
+    const raw = window.localStorage.getItem('lastViewedNotifications');
+    const parsed = raw ? new Date(raw) : new Date(0);
+    return Number.isNaN(parsed.getTime()) ? new Date(0) : parsed;
+  });
   const [highlightedComplaintId, setHighlightedComplaintId] = useState(null);
-  const [realTimeNotifications, setRealTimeNotifications] = useState(
-    JSON.parse(localStorage.getItem('realTimeNotifications') || '[]')
+  const [realTimeNotifications, setRealTimeNotifications] = useState(() =>
+    readSafeJson('realTimeNotifications', [])
   );
   const [selectedComplaintForMap, setSelectedComplaintForMap] = useState(null);
   const [showImagePreview, setShowImagePreview] = useState(false);
@@ -106,10 +115,18 @@ const CitizenDashboard = () => {
   const [showComplaintDetailModal, setShowComplaintDetailModal] = useState(false);
   const [selectedComplaintForDetail, setSelectedComplaintForDetail] = useState(null);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
-  const [profileForm, setProfileForm] = useState({ name: '', mobileNumber: '' });
+  const [profileForm, setProfileForm] = useState({ name: '', mobileNumber: '', currentPassword: '' });
   const [profileSaving, setProfileSaving] = useState(false);
+
+  const [passwordForm, setPasswordForm] = useState({ currentPassword: '', newPassword: '' });
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+
   const [formData, setFormData] = useState({
     address: '',
+    description: '',
     latitude: null,
     longitude: null,
     image: null,
@@ -119,16 +136,17 @@ const CitizenDashboard = () => {
   const [externalSearchQuery, setExternalSearchQuery] = useState('');
   const [isCompressing, setIsCompressing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const socketRef = useRef();
+  const socketRef = useRef(null);
 
   useEffect(() => {
-    localStorage.setItem('realTimeNotifications', JSON.stringify(realTimeNotifications));
+    writeSafeJson('realTimeNotifications', realTimeNotifications);
   }, [realTimeNotifications]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         if (showImagePreview) setShowImagePreview(false);
+        else if (showDeleteAccountModal) setShowDeleteAccountModal(false);
         else if (showFeedbackModal) setShowFeedbackModal(false);
         else if (showComplaintDetailModal) setShowComplaintDetailModal(false);
         else if (showModal) {
@@ -139,58 +157,80 @@ const CitizenDashboard = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showImagePreview, showFeedbackModal, showComplaintDetailModal, showModal]);
+  }, [showImagePreview, showDeleteAccountModal, showFeedbackModal, showComplaintDetailModal, showModal]);
 
-  const fetchComplaints = async (token) => {
+  const fetchComplaints = useCallback(async () => {
     try {
-      const { data } = await axios.get(`${API_BASE_URL}/api/complaints`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      setComplaints(data);
-    } catch (error) {
-      console.error('Error fetching complaints:', error);
+      const { data } = await api.get('/api/complaints');
+      setComplaints(Array.isArray(data) ? data : data.items || []);
+    } catch (_error) {
+      // Handled by 401 interceptor if session invalid
     }
-  };
+  }, []);
 
-  const fetchPublicComplaints = async () => {
+  const fetchPublicComplaints = useCallback(async () => {
     try {
-      const { data } = await axios.get(`${API_BASE_URL}/api/complaints/public`);
-      setPublicComplaints(data);
-    } catch (error) {
-      console.error('Error fetching public complaints:', error);
+      const { data } = await api.get('/api/complaints/public');
+      setPublicComplaints(Array.isArray(data) ? data : []);
+    } catch (_error) {
+      // Non-critical nearby feed
     }
-  };
+  }, []);
 
   useEffect(() => {
-    if (userInfo && userInfo._id) {
-      socketRef.current = io(API_BASE_URL);
-
-      socketRef.current.on('connect', () => {
-        socketRef.current.emit('join', userInfo._id);
-      });
-
-      socketRef.current.on('notification', (data) => {
-        setRealTimeNotifications((prev) => [data, ...prev]);
-        setNotification({
-          type: 'success',
-          message: data.message,
-        });
-        fetchComplaints(userInfo.token);
-      });
-
-      return () => {
-        if (socketRef.current) {
-          socketRef.current.disconnect();
+    let active = true;
+    (async () => {
+      try {
+        const { data } = await api.get('/api/users/me');
+        if (!active) return;
+        const safeUser = writeSessionUser(data);
+        if (safeUser.userType === 'admin') {
+          navigate('/admin-dashboard');
+          return;
         }
-      };
-    }
-  }, [userInfo]);
+        if (safeUser.userType === 'officer') {
+          navigate('/officer-dashboard');
+          return;
+        }
+        setUserInfo(safeUser);
+        fetchComplaints();
+        fetchPublicComplaints();
+      } catch (_err) {
+        clearSessionUser();
+        navigate('/login');
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [navigate, fetchComplaints, fetchPublicComplaints]);
+
+  useEffect(() => {
+    if (!userInfo?._id) return;
+
+    socketRef.current = io(SOCKET_URL, { withCredentials: true });
+    socketRef.current.on('notification', (data) => {
+      setRealTimeNotifications((prev) => [data, ...prev].slice(0, 50));
+      setNotification({ type: 'success', message: data.message });
+      fetchComplaints();
+    });
+
+    return () => {
+      if (socketRef.current) {
+        socketRef.current.disconnect();
+      }
+    };
+  }, [userInfo?._id, fetchComplaints]);
 
   useEffect(() => {
     if (activeTab === 'Notifications') {
       const now = new Date();
       setLastViewedNotifications(now);
-      localStorage.setItem('lastViewedNotifications', now.toISOString());
+      try {
+        window.localStorage.setItem('lastViewedNotifications', now.toISOString());
+      } catch (_e) {
+        // Ignore storage write errors
+      }
     }
   }, [activeTab]);
 
@@ -199,48 +239,16 @@ const CitizenDashboard = () => {
       setProfileForm({
         name: userInfo.name || '',
         mobileNumber: userInfo.mobileNumber || '',
+        currentPassword: '',
       });
     }
   }, [userInfo, isEditingProfile]);
 
   useEffect(() => {
-    const storedUserInfo = localStorage.getItem('userInfo');
-    if (storedUserInfo) {
-      const parsedUser = JSON.parse(storedUserInfo);
-      if (parsedUser.userType === 'admin') {
-        navigate('/admin-dashboard');
-        return;
-      }
-      if (parsedUser.userType === 'officer') {
-        navigate('/officer-dashboard');
-        return;
-      }
-      setUserInfo(parsedUser);
-      fetchComplaints(parsedUser.token);
-      fetchPublicComplaints();
-    } else {
-      navigate('/login');
-    }
-  }, [navigate]);
-
-  useEffect(() => {
-    if (notification) {
-      const timer = setTimeout(() => {
-        setNotification(null);
-      }, 3000);
-      return () => clearTimeout(timer);
-    }
+    if (!notification) return;
+    const timer = setTimeout(() => setNotification(null), 3500);
+    return () => clearTimeout(timer);
   }, [notification]);
-
-  useEffect(() => {
-    if (!userInfo || !userInfo.token) return;
-    const refresh = () => {
-      fetchComplaints(userInfo.token);
-      fetchPublicComplaints();
-    };
-    const intervalId = setInterval(refresh, 10000);
-    return () => clearInterval(intervalId);
-  }, [userInfo]);
 
   const processLocation = async (latitude, longitude) => {
     let fetchedAddress = '';
@@ -248,10 +256,10 @@ const CitizenDashboard = () => {
       const fetchers = [
         (async () => {
           const response = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1`,
+            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(latitude)}&lon=${encodeURIComponent(longitude)}&zoom=18&addressdetails=1`,
             {
               headers: { 'User-Agent': 'CiviSmart-Gov/1.0' },
-              signal: AbortSignal.timeout(2500),
+              signal: AbortSignal.timeout(3000),
             }
           );
           const data = await response.json();
@@ -286,7 +294,7 @@ const CitizenDashboard = () => {
       }
 
       fetchedAddress = await Promise.any(fetchers);
-    } catch (error) {
+    } catch (_error) {
       fetchedAddress = '';
     }
 
@@ -301,23 +309,6 @@ const CitizenDashboard = () => {
     setIsGettingLocation(false);
   };
 
-  const fetchIpBasedLocation = async () => {
-    try {
-      const response = await fetch('https://ipapi.co/json/');
-      const data = await response.json();
-
-      if (data.latitude && data.longitude) {
-        processLocation(data.latitude, data.longitude);
-        setNotification({ type: 'info', message: 'Location estimated from network' });
-      } else {
-        throw new Error('IP geolocation failed');
-      }
-    } catch (error) {
-      setNotification({ type: 'error', message: 'Unable to retrieve location. Mark it manually on the map' });
-      setIsGettingLocation(false);
-    }
-  };
-
   const getCurrentLocation = () => {
     setIsGettingLocation(true);
 
@@ -326,7 +317,8 @@ const CitizenDashboard = () => {
       window.location.hostname !== 'localhost' &&
       window.location.hostname !== '127.0.0.1'
     ) {
-      fetchIpBasedLocation();
+      setNotification({ type: 'error', message: 'GPS requires HTTPS. Place the pin directly on the map.' });
+      setIsGettingLocation(false);
       return;
     }
 
@@ -342,13 +334,10 @@ const CitizenDashboard = () => {
         processLocation(latitude, longitude);
       },
       (error) => {
-        let errorMsg = 'Unable to retrieve your location';
-        if (error.code === 1) {
-          errorMsg = 'Location permission denied. Enable browser location access or pin manually';
-        } else if (error.code === 2 || error.code === 3) {
-          fetchIpBasedLocation();
-          return;
-        }
+        const errorMsg =
+          error.code === 1
+            ? 'Location permission denied. Enable browser location access or pin manually'
+            : 'Unable to retrieve GPS signal. Place the pin manually on the map';
         setNotification({ type: 'error', message: errorMsg });
         setIsGettingLocation(false);
       },
@@ -356,8 +345,13 @@ const CitizenDashboard = () => {
     );
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem('userInfo');
+  const handleLogout = async () => {
+    try {
+      await api.post('/api/users/logout');
+    } catch (_err) {
+      // Proceed cleanly
+    }
+    clearSessionUser();
     navigate('/login');
   };
 
@@ -365,6 +359,7 @@ const CitizenDashboard = () => {
     setProfileForm({
       name: userInfo?.name || '',
       mobileNumber: userInfo?.mobileNumber || '',
+      currentPassword: '',
     });
     setIsEditingProfile(true);
   };
@@ -373,15 +368,17 @@ const CitizenDashboard = () => {
     setProfileForm({
       name: userInfo?.name || '',
       mobileNumber: userInfo?.mobileNumber || '',
+      currentPassword: '',
     });
     setIsEditingProfile(false);
   };
 
   const handleSaveProfile = async () => {
-    if (!userInfo?.token || profileSaving) return;
+    if (!userInfo || profileSaving) return;
 
     const name = String(profileForm.name || '').trim();
     const mobileDigits = String(profileForm.mobileNumber || '').replace(/\D/g, '');
+    const phoneChanged = mobileDigits !== userInfo.mobileNumber;
 
     if (!name) {
       setNotification({ type: 'error', message: 'Name is required' });
@@ -391,16 +388,18 @@ const CitizenDashboard = () => {
       setNotification({ type: 'error', message: 'Mobile number must be exactly 10 digits' });
       return;
     }
+    if (phoneChanged && !profileForm.currentPassword) {
+      setNotification({ type: 'error', message: 'Enter current password to change mobile number' });
+      return;
+    }
 
     setProfileSaving(true);
     try {
-      const { data } = await axios.put(
-        `${API_BASE_URL}/api/users/profile`,
-        { name, mobileNumber: mobileDigits },
-        { headers: { Authorization: `Bearer ${userInfo.token}` } }
-      );
-      setUserInfo(data);
-      localStorage.setItem('userInfo', JSON.stringify(data));
+      const payload = { name, mobileNumber: mobileDigits };
+      if (phoneChanged) payload.currentPassword = profileForm.currentPassword;
+      const { data } = await api.put('/api/users/profile', payload);
+      const updated = writeSessionUser(data);
+      setUserInfo(updated);
       setIsEditingProfile(false);
       setNotification({ type: 'success', message: 'Profile details saved' });
     } catch (error) {
@@ -413,20 +412,67 @@ const CitizenDashboard = () => {
     }
   };
 
+  const handleChangePassword = async (e) => {
+    e.preventDefault();
+    if (passwordSaving) return;
+    if (
+      passwordForm.newPassword.length < 8 ||
+      !/[A-Za-z]/.test(passwordForm.newPassword) ||
+      !/[0-9]/.test(passwordForm.newPassword)
+    ) {
+      setNotification({
+        type: 'error',
+        message: 'New password must be at least 8 characters with letters and numbers',
+      });
+      return;
+    }
+
+    setPasswordSaving(true);
+    try {
+      const { data } = await api.put('/api/users/change-password', passwordForm);
+      setUserInfo(writeSessionUser(data));
+      setPasswordForm({ currentPassword: '', newPassword: '' });
+      setNotification({ type: 'success', message: 'Password updated successfully' });
+    } catch (error) {
+      setNotification({
+        type: 'error',
+        message: error.response?.data?.message || 'Failed to update password',
+      });
+    } finally {
+      setPasswordSaving(false);
+    }
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    if (!deletePassword) {
+      setNotification({ type: 'error', message: 'Enter your password to confirm deletion' });
+      return;
+    }
+
+    setDeletingAccount(true);
+    try {
+      await api.delete('/api/users/me', { data: { password: deletePassword } });
+      clearSessionUser();
+      navigate('/');
+    } catch (error) {
+      setNotification({
+        type: 'error',
+        message: error.response?.data?.message || 'Failed to delete account',
+      });
+      setDeletingAccount(false);
+    }
+  };
+
   const handleNotificationClick = (complaintId) => {
     setActiveTab('My Complaints');
     setHighlightedComplaintId(complaintId);
 
     setTimeout(() => {
       const element = document.getElementById(`complaint-${complaintId}`);
-      if (element) {
-        element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
+      if (element) element.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }, 100);
 
-    setTimeout(() => {
-      setHighlightedComplaintId(null);
-    }, 4000);
+    setTimeout(() => setHighlightedComplaintId(null), 4000);
   };
 
   const handleInputChange = (e) => {
@@ -446,9 +492,7 @@ const CitizenDashboard = () => {
 
   useEffect(() => {
     if (formData.isAddressManual && formData.address.length >= 3) {
-      const timer = setTimeout(() => {
-        setExternalSearchQuery(formData.address);
-      }, 500);
+      const timer = setTimeout(() => setExternalSearchQuery(formData.address), 500);
       return () => clearTimeout(timer);
     }
     if (formData.isAddressManual && formData.address.length < 3) {
@@ -457,25 +501,38 @@ const CitizenDashboard = () => {
   }, [formData.address, formData.isAddressManual]);
 
   const handleFileChange = async (e) => {
-    const file = e.target.files[0];
-    if (file && file.type.startsWith('image/')) {
-      setIsCompressing(true);
-      try {
-        const compressedFile = await compressImage(file);
-        setFormData((prev) => ({ ...prev, image: compressedFile }));
-      } catch (error) {
-        setFormData((prev) => ({ ...prev, image: file }));
-      } finally {
-        setIsCompressing(false);
-      }
-    } else if (file) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!['image/jpeg', 'image/png'].includes(file.type)) {
+      setNotification({ type: 'error', message: 'Select a valid JPG or PNG image file' });
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setNotification({ type: 'error', message: 'Image must be smaller than 5 MB' });
+      return;
+    }
+
+    setIsCompressing(true);
+    try {
+      const compressedFile = await compressImage(file);
+      setFormData((prev) => ({ ...prev, image: compressedFile }));
+    } catch (_error) {
       setFormData((prev) => ({ ...prev, image: file }));
+    } finally {
+      setIsCompressing(false);
     }
   };
 
   const resetReportModal = () => {
     setShowModal(false);
-    setFormData({ address: '', latitude: null, longitude: null, image: null, isAddressManual: false });
+    setFormData({
+      address: '',
+      description: '',
+      latitude: null,
+      longitude: null,
+      image: null,
+      isAddressManual: false,
+    });
     setReRaiseSourceComplaint(null);
   };
 
@@ -483,8 +540,13 @@ const CitizenDashboard = () => {
     e.preventDefault();
     if (submitting) return;
 
-    if (!formData.address && !formData.latitude) {
+    if (!formData.address && formData.latitude === null) {
       setNotification({ message: 'Provide an address or mark the location on the map', type: 'error' });
+      return;
+    }
+
+    if (!formData.image && !formData.description.trim()) {
+      setNotification({ message: 'Attach an issue photograph or add a written description', type: 'error' });
       return;
     }
 
@@ -492,22 +554,21 @@ const CitizenDashboard = () => {
     try {
       const submitData = new FormData();
       submitData.append('address', formData.address);
-      if (formData.latitude) submitData.append('latitude', formData.latitude);
-      if (formData.longitude) submitData.append('longitude', formData.longitude);
+      if (formData.description.trim()) submitData.append('description', formData.description.trim());
+      if (formData.latitude !== null) submitData.append('latitude', formData.latitude);
+      if (formData.longitude !== null) submitData.append('longitude', formData.longitude);
       if (formData.image) submitData.append('image', formData.image);
       if (reRaiseSourceComplaint?._id) submitData.append('reRaisedFrom', reRaiseSourceComplaint._id);
       if (reRaiseSourceComplaint?.category) submitData.append('category', reRaiseSourceComplaint.category);
 
-      await axios.post(`${API_BASE_URL}/api/complaints`, submitData, {
-        headers: { Authorization: `Bearer ${userInfo.token}` },
-      });
+      await api.post('/api/complaints', submitData);
 
       resetReportModal();
-      fetchComplaints(userInfo.token);
+      fetchComplaints();
+      fetchPublicComplaints();
       setNotification({ message: 'Report submitted', type: 'success' });
     } catch (error) {
-      const message =
-        error.response?.data?.message || error.message || 'Failed to submit report';
+      const message = error.response?.data?.message || error.message || 'Failed to submit report';
       setNotification({ message, type: 'error' });
     } finally {
       setSubmitting(false);
@@ -522,17 +583,16 @@ const CitizenDashboard = () => {
     }
 
     try {
-      await axios.post(
-        `${API_BASE_URL}/api/complaints/${selectedComplaintForFeedback._id}/feedback`,
-        { rating: feedbackRating, comment: feedbackComment },
-        { headers: { Authorization: `Bearer ${userInfo.token}` } }
-      );
+      await api.post(`/api/complaints/${selectedComplaintForFeedback._id}/feedback`, {
+        rating: feedbackRating,
+        comment: feedbackComment,
+      });
 
       setShowFeedbackModal(false);
       setNotification({ message: 'Feedback submitted', type: 'success' });
-      fetchComplaints(userInfo.token);
+      fetchComplaints();
     } catch (error) {
-      setNotification({ message: 'Failed to submit feedback', type: 'error' });
+      setNotification({ message: error.response?.data?.message || 'Failed to submit feedback', type: 'error' });
     }
   };
 
@@ -575,36 +635,20 @@ const CitizenDashboard = () => {
   const resolvedCount = complaints.filter((c) => c.status === 'Resolved').length;
   const totalCount = complaints.length;
   const totalActive = pendingCount + inProgressCount;
-
   const newNotificationsCount = complaints.filter(
     (c) => c.status !== 'Pending' && new Date(c.updatedAt) > lastViewedNotifications
   ).length;
-
-  const handledPercentage =
-    totalCount > 0 ? Math.round((resolvedCount / totalCount) * 100) : 0;
-
+  const handledPercentage = totalCount > 0 ? Math.round((resolvedCount / totalCount) * 100) : 0;
   const pendingPct = totalCount > 0 ? (pendingCount / totalCount) * 100 : 0;
   const inProgressPct = totalCount > 0 ? (inProgressCount / totalCount) * 100 : 0;
   const resolvedPct = totalCount > 0 ? (resolvedCount / totalCount) * 100 : 0;
 
   const renderHome = () => (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
-      {/* Compact stat row */}
       <div className="cs-grid-3">
         <div className="cs-card" style={{ padding: 'var(--space-5)' }}>
-          <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
-            {t('dashboard_active_complaints')}
-          </div>
-          <div
-            className="tabular-nums"
-            style={{
-              fontSize: '30px',
-              lineHeight: 1.1,
-              fontWeight: 500,
-              color: 'var(--text-primary)',
-              marginTop: 'var(--space-2)',
-            }}
-          >
+          <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{t('dashboard_active_complaints')}</div>
+          <div className="tabular-nums" style={{ fontSize: '30px', lineHeight: 1.1, fontWeight: 500, marginTop: 'var(--space-2)' }}>
             {totalActive}
           </div>
           <div className="tabular-nums" style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: 'var(--space-2)' }}>
@@ -613,19 +657,8 @@ const CitizenDashboard = () => {
         </div>
 
         <div className="cs-card" style={{ padding: 'var(--space-5)' }}>
-          <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
-            {t('dashboard_status_resolved')}
-          </div>
-          <div
-            className="tabular-nums"
-            style={{
-              fontSize: '30px',
-              lineHeight: 1.1,
-              fontWeight: 500,
-              color: 'var(--text-primary)',
-              marginTop: 'var(--space-2)',
-            }}
-          >
+          <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{t('dashboard_status_resolved')}</div>
+          <div className="tabular-nums" style={{ fontSize: '30px', lineHeight: 1.1, fontWeight: 500, marginTop: 'var(--space-2)' }}>
             {resolvedCount}
           </div>
           <div className="tabular-nums" style={{ fontSize: '12px', color: 'var(--positive)', marginTop: 'var(--space-2)' }}>
@@ -634,19 +667,8 @@ const CitizenDashboard = () => {
         </div>
 
         <div className="cs-card" style={{ padding: 'var(--space-5)' }}>
-          <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
-            {t('dashboard_resolution_rate')}
-          </div>
-          <div
-            className="tabular-nums"
-            style={{
-              fontSize: '30px',
-              lineHeight: 1.1,
-              fontWeight: 500,
-              color: 'var(--accent)',
-              marginTop: 'var(--space-2)',
-            }}
-          >
+          <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{t('dashboard_resolution_rate')}</div>
+          <div className="tabular-nums" style={{ fontSize: '30px', lineHeight: 1.1, fontWeight: 500, color: 'var(--accent)', marginTop: 'var(--space-2)' }}>
             {handledPercentage}%
           </div>
           <div className="tabular-nums" style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: 'var(--space-2)' }}>
@@ -655,16 +677,12 @@ const CitizenDashboard = () => {
         </div>
       </div>
 
-      {/* Main asymmetric row */}
       <div className="cs-grid-asymmetric">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
-          {/* Primary report intake card */}
           <section className="cs-panel" style={{ padding: 'var(--space-6)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
               <div style={{ maxWidth: '520px' }}>
-                <h2 style={{ fontSize: '20px', fontWeight: 500, color: 'var(--text-primary)', lineHeight: 1.25 }}>
-                  {t('report_issue')}
-                </h2>
+                <h2 style={{ fontSize: '20px', fontWeight: 500, lineHeight: 1.25 }}>{t('report_issue')}</h2>
                 <p style={{ marginTop: 'var(--space-2)', fontSize: '14px', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
                   {t('dashboard_upload_desc')}
                 </p>
@@ -683,51 +701,21 @@ const CitizenDashboard = () => {
             </div>
           </section>
 
-          {/* Status breakdown chart */}
           <section className="cs-panel" style={{ padding: 'var(--space-6)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-4)' }}>
-              <h2 style={{ fontSize: '16px', fontWeight: 500, color: 'var(--text-primary)' }}>
-                {t('dashboard_analysis')}
-              </h2>
-              <button
-                type="button"
-                className="cs-btn cs-btn-secondary cs-btn-sm"
-                onClick={() => setActiveTab('My Complaints')}
-              >
+              <h2 style={{ fontSize: '16px', fontWeight: 500 }}>{t('dashboard_analysis')}</h2>
+              <button type="button" className="cs-btn cs-btn-secondary cs-btn-sm" onClick={() => setActiveTab('My Complaints')}>
                 {t('view_all')}
               </button>
             </div>
 
-            {/* Single stacked bar */}
-            <div
-              style={{
-                height: '10px',
-                borderRadius: 'var(--radius-xs)',
-                backgroundColor: 'var(--bg-raised)',
-                overflow: 'hidden',
-                display: 'flex',
-                gap: '2px',
-              }}
-            >
-              {resolvedPct > 0 && (
-                <div style={{ width: `${resolvedPct}%`, backgroundColor: 'var(--positive)' }} />
-              )}
-              {inProgressPct > 0 && (
-                <div style={{ width: `${inProgressPct}%`, backgroundColor: 'var(--accent)' }} />
-              )}
-              {pendingPct > 0 && (
-                <div style={{ width: `${pendingPct}%`, backgroundColor: 'var(--warning)' }} />
-              )}
+            <div style={{ height: '10px', borderRadius: 'var(--radius-xs)', backgroundColor: 'var(--bg-raised)', overflow: 'hidden', display: 'flex', gap: '2px' }}>
+              {resolvedPct > 0 && <div style={{ width: `${resolvedPct}%`, backgroundColor: 'var(--positive)' }} />}
+              {inProgressPct > 0 && <div style={{ width: `${inProgressPct}%`, backgroundColor: 'var(--accent)' }} />}
+              {pendingPct > 0 && <div style={{ width: `${pendingPct}%`, backgroundColor: 'var(--warning)' }} />}
             </div>
 
-            <div
-              style={{
-                marginTop: 'var(--space-5)',
-                display: 'flex',
-                flexDirection: 'column',
-                borderTop: '1px solid var(--border)',
-              }}
-            >
+            <div style={{ marginTop: 'var(--space-5)', display: 'flex', flexDirection: 'column', borderTop: '1px solid var(--border)' }}>
               {[
                 { label: t('dashboard_status_pending'), count: pendingCount, color: 'var(--warning)' },
                 { label: t('dashboard_status_inprogress'), count: inProgressCount, color: 'var(--accent)' },
@@ -735,35 +723,21 @@ const CitizenDashboard = () => {
               ].map((row) => (
                 <div
                   key={row.label}
-                  style={{
-                    height: '40px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    borderBottom: '1px solid var(--border)',
-                  }}
+                  style={{ height: '40px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border)' }}
                 >
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '14px', color: 'var(--text-secondary)' }}>
-                    <span
-                      aria-hidden="true"
-                      style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: row.color }}
-                    />
+                    <span aria-hidden="true" style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: row.color }} />
                     {row.label}
                   </span>
-                  <span className="mono" style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)' }}>
-                    {row.count}
-                  </span>
+                  <span className="mono" style={{ fontSize: '14px', fontWeight: 500 }}>{row.count}</span>
                 </div>
               ))}
             </div>
           </section>
         </div>
 
-        {/* Right rail: nearby reports */}
         <section className="cs-panel" style={{ padding: 'var(--space-6)', display: 'flex', flexDirection: 'column' }}>
-          <h2 style={{ fontSize: '16px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: 'var(--space-4)' }}>
-            {t('dashboard_nearby_issues')}
-          </h2>
+          <h2 style={{ fontSize: '16px', fontWeight: 500, marginBottom: 'var(--space-4)' }}>{t('dashboard_nearby_issues')}</h2>
 
           {publicComplaints.length > 0 ? (
             <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
@@ -781,20 +755,9 @@ const CitizenDashboard = () => {
                   }}
                 >
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)' }}>
-                      {issue.category}
-                    </div>
-                    <div
-                      style={{
-                        fontSize: '13px',
-                        color: 'var(--text-muted)',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        marginTop: '2px',
-                      }}
-                    >
-                      {issue.address ? issue.address.split(',')[0] : 'Local street'}
+                    <div style={{ fontSize: '14px', fontWeight: 500 }}>{issue.category}</div>
+                    <div style={{ fontSize: '13px', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: '2px' }}>
+                      {issue.area || 'Municipal zone'}
                     </div>
                   </div>
                   <StatusTag label={issue.status || 'Pending'} tone={issue.status || 'Pending'} />
@@ -802,14 +765,7 @@ const CitizenDashboard = () => {
               ))}
             </div>
           ) : (
-            <div
-              style={{
-                padding: 'var(--space-6) 0',
-                fontSize: '14px',
-                color: 'var(--text-muted)',
-                flex: 1,
-              }}
-            >
+            <div style={{ padding: 'var(--space-6) 0', fontSize: '14px', color: 'var(--text-muted)', flex: 1 }}>
               {t('dashboard_no_nearby')}
             </div>
           )}
@@ -834,16 +790,7 @@ const CitizenDashboard = () => {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
       <div className="cs-panel" style={{ padding: 'var(--space-4)' }}>
         <MapView complaints={complaints} selectedComplaint={selectedComplaintForMap} height="300px" />
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            fontSize: '12px',
-            color: 'var(--text-muted)',
-            marginTop: 'var(--space-3)',
-          }}
-        >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--text-muted)', marginTop: 'var(--space-3)' }}>
           <MapPin size={14} strokeWidth={1.5} />
           <span>Select any report address below to center the map</span>
         </div>
@@ -860,10 +807,8 @@ const CitizenDashboard = () => {
                   key={c._id}
                   id={`complaint-${c._id}`}
                   className="cs-card"
-                  onClick={() => openComplaintDetail(c)}
                   style={{
                     padding: 'var(--space-5)',
-                    cursor: 'pointer',
                     borderColor: isHighlighted ? 'var(--accent)' : 'var(--border)',
                     boxShadow: isHighlighted ? '0 0 0 2px var(--focus-ring)' : 'var(--shadow-xs)',
                     display: 'flex',
@@ -871,21 +816,14 @@ const CitizenDashboard = () => {
                     alignItems: 'flex-start',
                     gap: 'var(--space-5)',
                     flexWrap: 'wrap',
-                    transition: 'border-color var(--duration-fast) var(--ease-out)',
                   }}
                 >
                   <div style={{ flex: 1, minWidth: '260px' }}>
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 'var(--space-3)',
-                        flexWrap: 'wrap',
-                      }}
-                    >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-                        <span
+                        <button
+                          type="button"
+                          onClick={() => openComplaintDetail(c)}
                           className="mono"
                           style={{
                             fontSize: '12px',
@@ -898,7 +836,7 @@ const CitizenDashboard = () => {
                           }}
                         >
                           {c.complaintId}
-                        </span>
+                        </button>
                         <CategoryLabel category={c.category} />
                         <StatusTag label={c.priority || 'Medium'} tone={c.priority || 'Medium'} />
                         <StatusTag label={c.status} tone={c.status} />
@@ -919,16 +857,7 @@ const CitizenDashboard = () => {
                         )}
                       </div>
 
-                      <span
-                        className="mono"
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          fontSize: '12px',
-                          color: 'var(--text-muted)',
-                        }}
-                      >
+                      <span className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--text-muted)' }}>
                         <Calendar size={14} strokeWidth={1.5} />
                         {new Date(c.createdAt).toLocaleDateString()}
                       </span>
@@ -936,10 +865,7 @@ const CitizenDashboard = () => {
 
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleAddressClick(c);
-                      }}
+                      onClick={() => handleAddressClick(c)}
                       style={{
                         marginTop: 'var(--space-3)',
                         background: 'none',
@@ -957,16 +883,52 @@ const CitizenDashboard = () => {
                       <span>{c.address || 'N/A'}</span>
                     </button>
 
+                    <div style={{ display: 'flex', gap: 'var(--space-2)', marginTop: 'var(--space-3)', flexWrap: 'wrap' }}>
+                      <button type="button" className="cs-btn cs-btn-secondary cs-btn-sm" onClick={() => openComplaintDetail(c)}>
+                        Details
+                      </button>
+
+                      {c.status === 'Resolved' && !c.feedback?.rating && (
+                        <button
+                          type="button"
+                          className="cs-btn cs-btn-secondary cs-btn-sm"
+                          onClick={() => {
+                            setSelectedComplaintForFeedback(c);
+                            setShowFeedbackModal(true);
+                            setFeedbackRating(0);
+                            setFeedbackComment('');
+                          }}
+                        >
+                          <Star size={14} strokeWidth={1.5} />
+                          <span>{t('dashboard_give_feedback')}</span>
+                        </button>
+                      )}
+
+                      {c.status === 'Resolved' && (
+                        <button
+                          type="button"
+                          className="cs-btn cs-btn-secondary cs-btn-sm"
+                          onClick={() => {
+                            setReRaiseSourceComplaint(c);
+                            setFormData({
+                              address: c.address || '',
+                              description: '',
+                              latitude: c.location?.latitude ?? null,
+                              longitude: c.location?.longitude ?? null,
+                              image: null,
+                              isAddressManual: false,
+                            });
+                            setShowModal(true);
+                          }}
+                        >
+                          <RotateCcw size={14} strokeWidth={1.5} />
+                          <span>{t('re_raise')}</span>
+                        </button>
+                      )}
+                    </div>
+
                     {c.feedback?.rating && (
-                      <div
-                        style={{
-                          marginTop: 'var(--space-3)',
-                          padding: 'var(--space-3)',
-                          backgroundColor: 'var(--bg-page)',
-                          borderRadius: 'var(--radius-md)',
-                          border: '1px solid var(--border)',
-                        }}
-                      >
+                      <div style={{ marginTop: 'var(--space-3)', padding: 'var(--space-3)', backgroundColor: 'var(--bg-page)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                           <div style={{ display: 'inline-flex', gap: '2px', color: 'var(--warning)' }}>
                             {[...Array(5)].map((_, i) => (
@@ -983,52 +945,7 @@ const CitizenDashboard = () => {
                             {t('submitted')} {new Date(c.feedback.submittedAt).toLocaleDateString()}
                           </span>
                         </div>
-                        {c.feedback.comment && (
-                          <p style={{ marginTop: '4px', fontSize: '13px', color: 'var(--text-secondary)' }}>
-                            {c.feedback.comment}
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                    {c.status === 'Resolved' && (
-                      <div style={{ display: 'flex', gap: 'var(--space-2)', marginTop: 'var(--space-3)', flexWrap: 'wrap' }}>
-                        {!c.feedback?.rating && (
-                          <button
-                            type="button"
-                            className="cs-btn cs-btn-secondary cs-btn-sm"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedComplaintForFeedback(c);
-                              setShowFeedbackModal(true);
-                              setFeedbackRating(0);
-                              setFeedbackComment('');
-                            }}
-                          >
-                            <Star size={14} strokeWidth={1.5} />
-                            <span>{t('dashboard_give_feedback')}</span>
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          className="cs-btn cs-btn-secondary cs-btn-sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setReRaiseSourceComplaint(c);
-                            setFormData({
-                              address: c.address || '',
-                              latitude: c.location?.latitude ?? null,
-                              longitude: c.location?.longitude ?? null,
-                              image: null,
-                              isAddressManual: false,
-                            });
-                            setShowModal(true);
-                          }}
-                        >
-                          <RotateCcw size={14} strokeWidth={1.5} />
-                          <span>{t('re_raise')}</span>
-                        </button>
+                        {c.feedback.comment && <p style={{ marginTop: '4px', fontSize: '13px', color: 'var(--text-secondary)' }}>{c.feedback.comment}</p>}
                       </div>
                     )}
                   </div>
@@ -1037,50 +954,42 @@ const CitizenDashboard = () => {
                     <div style={{ display: 'flex', gap: 'var(--space-3)', flexShrink: 0 }}>
                       {c.image && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                            {t('reported_issue')}
-                          </span>
-                          <img
-                            src={`${API_BASE_URL}${c.image}`}
-                            alt="Reported evidence"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setPreviewImageUrl(`${API_BASE_URL}${c.image}`);
+                          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{t('reported_issue')}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPreviewImageUrl(getMediaUrl(c.image));
                               setShowImagePreview(true);
                             }}
-                            style={{
-                              width: '88px',
-                              height: '88px',
-                              objectFit: 'cover',
-                              borderRadius: 'var(--radius-md)',
-                              border: '1px solid var(--border)',
-                              cursor: 'zoom-in',
-                            }}
-                          />
+                            aria-label={`View reported photo for ${c.complaintId}`}
+                            style={{ padding: 0, border: 'none', background: 'none', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}
+                          >
+                            <img
+                              src={getMediaUrl(c.image)}
+                              alt="Reported evidence"
+                              style={{ width: '88px', height: '88px', objectFit: 'cover', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)' }}
+                            />
+                          </button>
                         </div>
                       )}
                       {c.resolvedImage && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                          <span style={{ fontSize: '11px', color: 'var(--positive)' }}>
-                            {t('resolved_evidence')}
-                          </span>
-                          <img
-                            src={`${API_BASE_URL}${c.resolvedImage}`}
-                            alt="Resolved evidence"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setPreviewImageUrl(`${API_BASE_URL}${c.resolvedImage}`);
+                          <span style={{ fontSize: '11px', color: 'var(--positive)' }}>{t('resolved_evidence')}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPreviewImageUrl(getMediaUrl(c.resolvedImage));
                               setShowImagePreview(true);
                             }}
-                            style={{
-                              width: '88px',
-                              height: '88px',
-                              objectFit: 'cover',
-                              borderRadius: 'var(--radius-md)',
-                              border: '1px solid var(--positive-border)',
-                              cursor: 'zoom-in',
-                            }}
-                          />
+                            aria-label={`View resolution photo for ${c.complaintId}`}
+                            style={{ padding: 0, border: 'none', background: 'none', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}
+                          >
+                            <img
+                              src={getMediaUrl(c.resolvedImage)}
+                              alt="Resolved evidence"
+                              style={{ width: '88px', height: '88px', objectFit: 'cover', borderRadius: 'var(--radius-md)', border: '1px solid var(--positive-border)' }}
+                            />
+                          </button>
                         </div>
                       )}
                     </div>
@@ -1100,15 +1009,9 @@ const CitizenDashboard = () => {
   const renderNotifications = () => (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <h2 style={{ fontSize: '18px', fontWeight: 500, color: 'var(--text-primary)' }}>
-          {t('real_time_alerts')}
-        </h2>
+        <h2 style={{ fontSize: '18px', fontWeight: 500 }}>{t('real_time_alerts')}</h2>
         {realTimeNotifications.length > 0 && (
-          <button
-            type="button"
-            className="cs-btn cs-btn-secondary cs-btn-sm"
-            onClick={() => setRealTimeNotifications([])}
-          >
+          <button type="button" className="cs-btn cs-btn-secondary cs-btn-sm" onClick={() => setRealTimeNotifications([])}>
             {t('clear_all')}
           </button>
         )}
@@ -1119,8 +1022,9 @@ const CitizenDashboard = () => {
           {realTimeNotifications.map((notif, index) => {
             const isResolved = notif.status === 'Resolved';
             return (
-              <div
+              <button
                 key={index}
+                type="button"
                 className="cs-card"
                 onClick={() => handleNotificationClick(notif.complaintId)}
                 style={{
@@ -1128,7 +1032,8 @@ const CitizenDashboard = () => {
                   display: 'flex',
                   alignItems: 'flex-start',
                   gap: 'var(--space-3)',
-                  cursor: 'pointer',
+                  textAlign: 'left',
+                  width: '100%',
                 }}
               >
                 <span
@@ -1148,56 +1053,37 @@ const CitizenDashboard = () => {
                 </span>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--space-3)' }}>
-                    <span style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)' }}>
-                      {notif.title}
-                    </span>
+                    <span style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)' }}>{notif.title}</span>
                     <span className="mono" style={{ fontSize: '12px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
                       {new Date(notif.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </span>
                   </div>
-                  <p style={{ marginTop: '4px', fontSize: '13px', color: 'var(--text-secondary)' }}>
-                    {notif.message}
-                  </p>
+                  <p style={{ marginTop: '4px', fontSize: '13px', color: 'var(--text-secondary)' }}>{notif.message}</p>
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>
       ) : (
-        <div
-          className="cs-panel"
-          style={{
-            padding: 'var(--space-10)',
-            textAlign: 'center',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: 'var(--space-2)',
-          }}
-        >
+        <div className="cs-panel" style={{ padding: 'var(--space-10)', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--space-2)' }}>
           <Bell size={18} strokeWidth={1.5} style={{ color: 'var(--text-muted)' }} />
-          <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)' }}>
-            {t('dashboard_no_notifications')}
-          </div>
-          <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
-            {t('dashboard_notification_hint')}
-          </div>
+          <div style={{ fontSize: '14px', fontWeight: 500 }}>{t('dashboard_no_notifications')}</div>
+          <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{t('dashboard_notification_hint')}</div>
         </div>
       )}
 
       {complaints.filter((c) => c.status !== 'Pending').length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-          <h3 style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-secondary)' }}>
-            {t('history')}
-          </h3>
+          <h3 style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-secondary)' }}>{t('history')}</h3>
           {complaints
             .filter((c) => c.status !== 'Pending')
             .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
             .map((c) => {
               const isResolved = c.status === 'Resolved';
               return (
-                <div
+                <button
                   key={c._id}
+                  type="button"
                   className="cs-card"
                   onClick={() => handleNotificationClick(c._id)}
                   style={{
@@ -1205,7 +1091,8 @@ const CitizenDashboard = () => {
                     display: 'flex',
                     alignItems: 'center',
                     gap: 'var(--space-3)',
-                    cursor: 'pointer',
+                    width: '100%',
+                    textAlign: 'left',
                   }}
                 >
                   <span
@@ -1230,7 +1117,7 @@ const CitizenDashboard = () => {
                   <span className="mono" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                     {new Date(c.updatedAt).toLocaleDateString()}
                   </span>
-                </div>
+                </button>
               );
             })}
         </div>
@@ -1239,7 +1126,7 @@ const CitizenDashboard = () => {
   );
 
   const renderProfile = () => (
-    <div style={{ maxWidth: '580px' }}>
+    <div style={{ maxWidth: '580px', display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
       <div className="cs-panel" style={{ padding: 'var(--space-6)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)', paddingBottom: 'var(--space-5)', borderBottom: '1px solid var(--border)' }}>
           <div
@@ -1263,15 +1150,15 @@ const CitizenDashboard = () => {
           <div style={{ flex: 1, minWidth: 0 }}>
             {isEditingProfile ? (
               <input
+                id="profile-name"
+                aria-label="Full name"
                 type="text"
                 className="cs-input"
                 value={profileForm.name}
                 onChange={(e) => setProfileForm((prev) => ({ ...prev, name: e.target.value }))}
               />
             ) : (
-              <h2 style={{ fontSize: '20px', fontWeight: 500, color: 'var(--text-primary)' }}>
-                {userInfo.name}
-              </h2>
+              <h2 style={{ fontSize: '20px', fontWeight: 500 }}>{userInfo.name}</h2>
             )}
             <div style={{ fontSize: '13px', color: 'var(--accent)', fontWeight: 500, marginTop: '4px' }}>
               {t('verified_citizen')}
@@ -1282,24 +1169,23 @@ const CitizenDashboard = () => {
         <div style={{ display: 'flex', flexDirection: 'column' }}>
           <div style={{ padding: 'var(--space-4) 0', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-4)' }}>
             <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{t('citizen_id')}</span>
-            <span className="mono" style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)' }}>
-              {userInfo.citizenId}
-            </span>
+            <span className="mono" style={{ fontSize: '14px', fontWeight: 500 }}>{userInfo.citizenId}</span>
           </div>
 
           <div style={{ padding: 'var(--space-4) 0', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-4)' }}>
             <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{t('aadhar_number')}</span>
-            <span className="mono" style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)' }}>
-              xxxx-xxxx-{userInfo.adharNumber.slice(-4)}
+            <span className="mono" style={{ fontSize: '14px', fontWeight: 500 }}>
+              {userInfo.adharMasked || `xxxx-xxxx-${userInfo.adharLast4 || 'xxxx'}`}
             </span>
           </div>
 
           <div style={{ padding: 'var(--space-4) 0', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-4)' }}>
-            <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{t('mobile_number')}</span>
+            <label htmlFor="profile-mobile" style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{t('mobile_number')}</label>
             {isEditingProfile ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span className="mono" style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>+91</span>
                 <input
+                  id="profile-mobile"
                   type="text"
                   inputMode="numeric"
                   className="cs-input mono"
@@ -1313,30 +1199,34 @@ const CitizenDashboard = () => {
                 />
               </div>
             ) : (
-              <span className="mono" style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)' }}>
-                +91 {userInfo.mobileNumber}
-              </span>
+              <span className="mono" style={{ fontSize: '14px', fontWeight: 500 }}>+91 {userInfo.mobileNumber}</span>
             )}
           </div>
+
+          {isEditingProfile && profileForm.mobileNumber !== userInfo.mobileNumber && (
+            <div style={{ padding: 'var(--space-4) 0', borderBottom: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <label htmlFor="profile-curr-pass" style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
+                Confirm password to change mobile number
+              </label>
+              <input
+                id="profile-curr-pass"
+                type="password"
+                className="cs-input"
+                value={profileForm.currentPassword}
+                onChange={(e) => setProfileForm((prev) => ({ ...prev, currentPassword: e.target.value }))}
+                placeholder="Enter current password"
+              />
+            </div>
+          )}
         </div>
 
         <div style={{ display: 'flex', gap: 'var(--space-3)', marginTop: 'var(--space-6)', flexWrap: 'wrap' }}>
           {isEditingProfile ? (
             <>
-              <button
-                type="button"
-                className="cs-btn cs-btn-accent"
-                onClick={handleSaveProfile}
-                disabled={profileSaving}
-              >
+              <button type="button" className="cs-btn cs-btn-accent" onClick={handleSaveProfile} disabled={profileSaving}>
                 {profileSaving ? 'Saving' : t('save_changes')}
               </button>
-              <button
-                type="button"
-                className="cs-btn cs-btn-secondary"
-                onClick={handleCancelEditProfile}
-                disabled={profileSaving}
-              >
+              <button type="button" className="cs-btn cs-btn-secondary" onClick={handleCancelEditProfile} disabled={profileSaving}>
                 {t('cancel')}
               </button>
             </>
@@ -1345,10 +1235,67 @@ const CitizenDashboard = () => {
               {t('edit_profile')}
             </button>
           )}
-          <button type="button" className="cs-btn cs-btn-danger" onClick={handleLogout}>
+          <button type="button" className="cs-btn cs-btn-secondary" onClick={handleLogout}>
             {t('logout')}
           </button>
         </div>
+      </div>
+
+      {/* Password update */}
+      <form className="cs-panel" style={{ padding: 'var(--space-6)', display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }} onSubmit={handleChangePassword}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <Lock size={16} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
+          <h3 style={{ fontSize: '16px', fontWeight: 500 }}>Change password</h3>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+          <label htmlFor="pw-current" style={{ fontSize: '13px', fontWeight: 500 }}>Current password</label>
+          <input
+            id="pw-current"
+            type="password"
+            className="cs-input"
+            value={passwordForm.currentPassword}
+            onChange={(e) => setPasswordForm((p) => ({ ...p, currentPassword: e.target.value }))}
+            required
+          />
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+          <label htmlFor="pw-new" style={{ fontSize: '13px', fontWeight: 500 }}>New password</label>
+          <input
+            id="pw-new"
+            type="password"
+            className="cs-input"
+            value={passwordForm.newPassword}
+            onChange={(e) => setPasswordForm((p) => ({ ...p, newPassword: e.target.value }))}
+            placeholder="Min 8 chars, letters + numbers"
+            minLength={8}
+            required
+          />
+        </div>
+        <div>
+          <button type="submit" className="cs-btn cs-btn-secondary" disabled={passwordSaving}>
+            {passwordSaving ? 'Updating' : 'Update password'}
+          </button>
+        </div>
+      </form>
+
+      {/* Account deletion */}
+      <div className="cs-panel" style={{ padding: 'var(--space-6)', borderColor: 'var(--danger-border)' }}>
+        <h3 style={{ fontSize: '16px', fontWeight: 500, color: 'var(--danger)' }}>Delete account</h3>
+        <p style={{ marginTop: '6px', fontSize: '13px', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+          Permanently remove your citizen profile and all uploaded reports. This cannot be undone.
+        </p>
+        <button
+          type="button"
+          className="cs-btn cs-btn-danger cs-btn-sm"
+          style={{ marginTop: 'var(--space-4)' }}
+          onClick={() => {
+            setDeletePassword('');
+            setShowDeleteAccountModal(true);
+          }}
+        >
+          <Trash2 size={14} strokeWidth={1.5} />
+          <span>Delete account</span>
+        </button>
       </div>
     </div>
   );
@@ -1412,54 +1359,24 @@ const CitizenDashboard = () => {
       {activeTab === 'Notifications' && renderNotifications()}
       {activeTab === 'Profile' && renderProfile()}
 
-      {/* Raise / Re-raise Complaint Modal */}
+      {/* Raise / Re-raise Modal */}
       {showModal && (
         <div className="cs-modal-overlay" onClick={resetReportModal}>
-          <div
-            className="cs-modal"
-            role="dialog"
-            aria-modal="true"
-            style={{ maxWidth: '960px', padding: 'var(--space-6)' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                paddingBottom: 'var(--space-4)',
-                borderBottom: '1px solid var(--border)',
-                marginBottom: 'var(--space-5)',
-              }}
-            >
-              <h2 style={{ fontSize: '20px', fontWeight: 500, color: 'var(--text-primary)' }}>
-                {reRaiseSourceComplaint ? t('re_raise') : t('raise_complaint')}
-              </h2>
-              <button
-                type="button"
-                className="cs-btn cs-btn-ghost cs-btn-sm"
-                style={{ width: '32px', padding: 0 }}
-                onClick={resetReportModal}
-                aria-label="Close modal"
-              >
+          <div className="cs-modal" role="dialog" aria-modal="true" style={{ maxWidth: '960px', padding: 'var(--space-6)' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 'var(--space-4)', borderBottom: '1px solid var(--border)', marginBottom: 'var(--space-5)' }}>
+              <h2 style={{ fontSize: '20px', fontWeight: 500 }}>{reRaiseSourceComplaint ? t('re_raise') : t('raise_complaint')}</h2>
+              <button type="button" className="cs-btn cs-btn-ghost cs-btn-sm" style={{ width: '32px', padding: 0 }} onClick={resetReportModal} aria-label="Close modal">
                 <X size={16} strokeWidth={1.5} />
               </button>
             </div>
 
             <form onSubmit={handleSubmitComplaint}>
-              <div style={{ marginBottom: 'var(--space-5)' }}>
-                <label
-                  htmlFor="complaint-address"
-                  style={{ display: 'block', fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '6px' }}
-                >
-                  {t('address')} {formData.latitude ? '(optional when pinned on map)' : ''}
+              <div style={{ marginBottom: 'var(--space-4)' }}>
+                <label htmlFor="complaint-address" style={{ display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '6px' }}>
+                  {t('address')} {formData.latitude !== null ? '(optional when pinned on map)' : ''}
                 </label>
                 <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                  <Search
-                    size={16}
-                    strokeWidth={1.5}
-                    style={{ position: 'absolute', left: '12px', color: 'var(--text-muted)', pointerEvents: 'none' }}
-                  />
+                  <Search size={16} strokeWidth={1.5} style={{ position: 'absolute', left: '12px', color: 'var(--text-muted)', pointerEvents: 'none' }} />
                   <input
                     id="complaint-address"
                     type="text"
@@ -1472,44 +1389,19 @@ const CitizenDashboard = () => {
                       if (e.key === 'Enter') e.preventDefault();
                     }}
                     onFocus={() => {
-                      if (formData.address.length >= 3) {
-                        setExternalSearchQuery(formData.address);
-                      }
+                      if (formData.address.length >= 3) setExternalSearchQuery(formData.address);
                     }}
-                    onBlur={() => {
-                      setTimeout(() => setExternalSearchQuery(''), 200);
-                    }}
+                    onBlur={() => setTimeout(() => setExternalSearchQuery(''), 200)}
                     autoComplete="off"
                     placeholder={t('address_search_placeholder')}
-                    required={!formData.latitude}
+                    required={formData.latitude === null}
                   />
-
                   {formData.address && (
                     <button
                       type="button"
-                      onClick={() =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          address: '',
-                          latitude: null,
-                          longitude: null,
-                          isAddressManual: true,
-                        }))
-                      }
+                      onClick={() => setFormData((prev) => ({ ...prev, address: '', latitude: null, longitude: null, isAddressManual: true }))}
                       aria-label="Clear address"
-                      style={{
-                        position: 'absolute',
-                        right: '8px',
-                        width: '24px',
-                        height: '24px',
-                        borderRadius: 'var(--radius-xs)',
-                        border: 'none',
-                        backgroundColor: 'transparent',
-                        color: 'var(--text-muted)',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
+                      style={{ position: 'absolute', right: '8px', width: '24px', height: '24px', borderRadius: 'var(--radius-xs)', border: 'none', backgroundColor: 'transparent', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                     >
                       <X size={14} strokeWidth={1.5} />
                     </button>
@@ -1525,23 +1417,33 @@ const CitizenDashboard = () => {
                         isAddressManual: false,
                       }));
                     }}
-                    initialLocation={
-                      formData.latitude
-                        ? { latitude: formData.latitude, longitude: formData.longitude }
-                        : null
-                    }
+                    initialLocation={formData.latitude !== null ? { latitude: formData.latitude, longitude: formData.longitude } : null}
                     externalSearchQuery={externalSearchQuery}
                   />
                 </div>
               </div>
 
+              <div style={{ marginBottom: 'var(--space-5)' }}>
+                <label htmlFor="complaint-description" style={{ display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '6px' }}>
+                  {t('description')} (optional details)
+                </label>
+                <textarea
+                  id="complaint-description"
+                  name="description"
+                  className="cs-textarea"
+                  style={{ minHeight: '68px' }}
+                  value={formData.description}
+                  onChange={handleInputChange}
+                  maxLength={2000}
+                  placeholder="Describe landmarks or hazard context"
+                />
+              </div>
+
               <div className="cs-grid-2" style={{ gap: 'var(--space-6)' }}>
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                    <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)' }}>
-                      {t('mark_location')}
-                    </span>
-                    {formData.latitude && (
+                    <span style={{ fontSize: '13px', fontWeight: 500 }}>{t('mark_location')}</span>
+                    {formData.latitude !== null && (
                       <button
                         type="button"
                         onClick={() =>
@@ -1551,43 +1453,23 @@ const CitizenDashboard = () => {
                             return updated;
                           })
                         }
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          color: 'var(--danger)',
-                          fontSize: '12px',
-                          fontWeight: 500,
-                          padding: 0,
-                        }}
+                        style={{ background: 'none', border: 'none', color: 'var(--danger)', fontSize: '12px', fontWeight: 500, padding: 0 }}
                       >
                         {t('clear_marker')}
                       </button>
                     )}
                   </div>
 
-                  <div
-                    id="map-only-container"
-                    style={{
-                      height: '260px',
-                      borderRadius: 'var(--radius-lg)',
-                      overflow: 'hidden',
-                      border: '1px solid var(--border-strong)',
-                    }}
-                  />
+                  <div id="map-only-container" style={{ height: '240px', borderRadius: 'var(--radius-lg)', overflow: 'hidden', border: '1px solid var(--border-strong)' }} />
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', marginTop: 'var(--space-3)' }}>
-                    <button
-                      type="button"
-                      onClick={getCurrentLocation}
-                      disabled={isGettingLocation}
-                      className="cs-btn cs-btn-secondary cs-btn-sm"
-                    >
+                    <button type="button" onClick={getCurrentLocation} disabled={isGettingLocation} className="cs-btn cs-btn-secondary cs-btn-sm">
                       {isGettingLocation ? (
                         <>
                           <span className="cs-spinner" />
                           <span>Locating</span>
                         </>
-                      ) : formData.latitude ? (
+                      ) : formData.latitude !== null ? (
                         <>
                           <CheckCircle2 size={14} strokeWidth={1.5} style={{ color: 'var(--positive)' }} />
                           <span>Location captured</span>
@@ -1599,7 +1481,7 @@ const CitizenDashboard = () => {
                         </>
                       )}
                     </button>
-                    {formData.latitude && formData.longitude && (
+                    {formData.latitude !== null && formData.longitude !== null && (
                       <span className="mono" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                         {Number(formData.latitude).toFixed(4)}, {Number(formData.longitude).toFixed(4)}
                       </span>
@@ -1608,15 +1490,12 @@ const CitizenDashboard = () => {
                 </div>
 
                 <div>
-                  <span style={{ display: 'block', fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>
-                    {t('upload_photo')}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => document.getElementById('file-input').click()}
+                  <span style={{ display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '8px' }}>{t('upload_photo')}</span>
+                  <label
+                    htmlFor="file-input"
                     style={{
                       width: '100%',
-                      height: '260px',
+                      height: '240px',
                       border: '1px dashed var(--border-strong)',
                       borderRadius: 'var(--radius-lg)',
                       backgroundColor: 'var(--bg-page)',
@@ -1627,36 +1506,28 @@ const CitizenDashboard = () => {
                       gap: '8px',
                       padding: 'var(--space-4)',
                       color: 'var(--text-secondary)',
-                      transition: 'border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out)',
+                      cursor: 'pointer',
                     }}
                   >
                     <input
                       id="file-input"
                       type="file"
-                      accept="image/*"
+                      accept="image/jpeg,image/png"
                       onChange={handleFileChange}
-                      style={{ display: 'none' }}
+                      style={{ position: 'absolute', width: '1px', height: '1px', opacity: 0, overflow: 'hidden' }}
                     />
                     <Camera size={20} strokeWidth={1.5} style={{ color: 'var(--text-muted)' }} />
                     <span style={{ fontSize: '14px', fontWeight: 500, color: formData.image ? 'var(--accent)' : 'var(--text-primary)' }}>
                       {formData.image ? formData.image.name : t('click_to_select')}
                     </span>
-                    <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                      JPG or PNG up to 5 MB
-                    </span>
-                  </button>
+                    <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>JPG or PNG up to 5 MB</span>
+                  </label>
                 </div>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-3)', marginTop: 'var(--space-6)', paddingTop: 'var(--space-4)', borderTop: '1px solid var(--border)' }}>
-                <button type="button" className="cs-btn cs-btn-secondary" onClick={resetReportModal}>
-                  {t('cancel')}
-                </button>
-                <button
-                  type="submit"
-                  className="cs-btn cs-btn-accent"
-                  disabled={submitting || isCompressing}
-                >
+                <button type="button" className="cs-btn cs-btn-secondary" onClick={resetReportModal}>{t('cancel')}</button>
+                <button type="submit" className="cs-btn cs-btn-accent" disabled={submitting || isCompressing}>
                   {submitting ? 'Submitting' : isCompressing ? 'Compressing image' : t('submit')}
                 </button>
               </div>
@@ -1665,56 +1536,17 @@ const CitizenDashboard = () => {
         </div>
       )}
 
-      {/* Complaint Detail Modal */}
+      {/* Detail Modal */}
       {showComplaintDetailModal && selectedComplaintForDetail && (
         <div className="cs-modal-overlay" onClick={closeComplaintDetail}>
-          <div
-            className="cs-modal"
-            role="dialog"
-            aria-modal="true"
-            style={{ maxWidth: '880px', padding: 'var(--space-6)' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'flex-start',
-                gap: 'var(--space-4)',
-                paddingBottom: 'var(--space-4)',
-                borderBottom: '1px solid var(--border)',
-                marginBottom: 'var(--space-5)',
-              }}
-            >
+          <div className="cs-modal" role="dialog" aria-modal="true" style={{ maxWidth: '880px', padding: 'var(--space-6)' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 'var(--space-4)', paddingBottom: 'var(--space-4)', borderBottom: '1px solid var(--border)', marginBottom: 'var(--space-5)' }}>
               <div>
-                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                  {selectedComplaintForDetail.complaintId}
-                </div>
+                <div className="mono" style={{ fontSize: '18px', fontWeight: 600 }}>{selectedComplaintForDetail.complaintId}</div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '8px' }}>
                   <CategoryLabel category={selectedComplaintForDetail.category} />
-                  <StatusTag
-                    label={selectedComplaintForDetail.priority || 'Medium'}
-                    tone={selectedComplaintForDetail.priority || 'Medium'}
-                  />
-                  <StatusTag
-                    label={selectedComplaintForDetail.status}
-                    tone={selectedComplaintForDetail.status}
-                  />
-                  {selectedComplaintForDetail.reRaisedFrom && (
-                    <span
-                      style={{
-                        padding: '3px 8px',
-                        borderRadius: 'var(--radius-sm)',
-                        fontSize: '12px',
-                        fontWeight: 500,
-                        backgroundColor: 'var(--bg-raised)',
-                        color: 'var(--text-secondary)',
-                        border: '1px solid var(--border-strong)',
-                      }}
-                    >
-                      Re-raised
-                    </span>
-                  )}
+                  <StatusTag label={selectedComplaintForDetail.priority || 'Medium'} tone={selectedComplaintForDetail.priority || 'Medium'} />
+                  <StatusTag label={selectedComplaintForDetail.status} tone={selectedComplaintForDetail.status} />
                 </div>
               </div>
 
@@ -1731,13 +1563,7 @@ const CitizenDashboard = () => {
                   <MapPin size={14} strokeWidth={1.5} />
                   <span>Locate on map</span>
                 </button>
-                <button
-                  type="button"
-                  className="cs-btn cs-btn-ghost cs-btn-sm"
-                  style={{ width: '32px', padding: 0 }}
-                  onClick={closeComplaintDetail}
-                  aria-label="Close modal"
-                >
+                <button type="button" className="cs-btn cs-btn-ghost cs-btn-sm" style={{ width: '32px', padding: 0 }} onClick={closeComplaintDetail} aria-label="Close modal">
                   <X size={16} strokeWidth={1.5} />
                 </button>
               </div>
@@ -1747,127 +1573,62 @@ const CitizenDashboard = () => {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
                 <div className="cs-card" style={{ padding: 'var(--space-4)', backgroundColor: 'var(--bg-page)' }}>
                   <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Address</div>
-                  <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginTop: '4px' }}>
-                    {selectedComplaintForDetail.address || 'N/A'}
-                  </div>
+                  <div style={{ fontSize: '14px', fontWeight: 500, marginTop: '4px' }}>{selectedComplaintForDetail.address || 'N/A'}</div>
                 </div>
-
+                {selectedComplaintForDetail.description && (
+                  <div className="cs-card" style={{ padding: 'var(--space-4)', backgroundColor: 'var(--bg-page)' }}>
+                    <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Description</div>
+                    <div style={{ fontSize: '14px', marginTop: '4px' }}>{selectedComplaintForDetail.description}</div>
+                  </div>
+                )}
                 <div className="cs-grid-2">
                   <div className="cs-card" style={{ padding: 'var(--space-4)', backgroundColor: 'var(--bg-page)' }}>
                     <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Created</div>
-                    <div className="mono" style={{ fontSize: '13px', color: 'var(--text-primary)', marginTop: '4px' }}>
-                      {new Date(selectedComplaintForDetail.createdAt).toLocaleString()}
-                    </div>
-                  </div>
-                  <div className="cs-card" style={{ padding: 'var(--space-4)', backgroundColor: 'var(--bg-page)' }}>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Updated</div>
-                    <div className="mono" style={{ fontSize: '13px', color: 'var(--text-primary)', marginTop: '4px' }}>
-                      {new Date(selectedComplaintForDetail.updatedAt).toLocaleString()}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="cs-grid-2">
-                  <div className="cs-card" style={{ padding: 'var(--space-4)', backgroundColor: 'var(--bg-page)' }}>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{t('coordinates')}</div>
-                    <div className="mono" style={{ fontSize: '13px', color: 'var(--text-primary)', marginTop: '4px' }}>
-                      {selectedComplaintForDetail.location?.latitude != null &&
-                      selectedComplaintForDetail.location?.longitude != null
-                        ? `${selectedComplaintForDetail.location.latitude}, ${selectedComplaintForDetail.location.longitude}`
-                        : 'N/A'}
-                    </div>
+                    <div className="mono" style={{ fontSize: '13px', marginTop: '4px' }}>{new Date(selectedComplaintForDetail.createdAt).toLocaleString()}</div>
                   </div>
                   <div className="cs-card" style={{ padding: 'var(--space-4)', backgroundColor: 'var(--bg-page)' }}>
                     <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Authenticity</div>
-                    <div style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)', marginTop: '4px' }}>
+                    <div style={{ fontSize: '13px', fontWeight: 500, marginTop: '4px' }}>
                       {selectedComplaintForDetail.isAuthentic ? 'Verified' : 'Unverified'}
-                      {typeof selectedComplaintForDetail.authenticityScore === 'number'
-                        ? ` (${selectedComplaintForDetail.authenticityScore.toFixed(2)})`
-                        : ''}
                     </div>
                   </div>
                 </div>
-
-                {selectedComplaintForDetail.status === 'Resolved' && !selectedComplaintForDetail.feedback?.rating && (
-                  <button
-                    type="button"
-                    className="cs-btn cs-btn-secondary"
-                    onClick={() => {
-                      setSelectedComplaintForFeedback(selectedComplaintForDetail);
-                      setShowFeedbackModal(true);
-                      setFeedbackRating(0);
-                      setFeedbackComment('');
-                      closeComplaintDetail();
-                    }}
-                  >
-                    <Star size={16} strokeWidth={1.5} />
-                    <span>{t('dashboard_give_feedback')}</span>
-                  </button>
-                )}
-
-                {selectedComplaintForDetail.feedback?.rating && (
-                  <div className="cs-card" style={{ padding: 'var(--space-4)', backgroundColor: 'var(--bg-page)' }}>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Feedback</div>
-                    <div className="mono" style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginTop: '4px' }}>
-                      {selectedComplaintForDetail.feedback.rating} / 5
-                    </div>
-                    {selectedComplaintForDetail.feedback.comment && (
-                      <p style={{ marginTop: '6px', fontSize: '13px', color: 'var(--text-secondary)' }}>
-                        {selectedComplaintForDetail.feedback.comment}
-                      </p>
-                    )}
-                  </div>
-                )}
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
                 <div className="cs-card" style={{ padding: 'var(--space-4)', backgroundColor: 'var(--bg-page)' }}>
-                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '8px' }}>
-                    {t('reported_issue')}
-                  </div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '8px' }}>{t('reported_issue')}</div>
                   {selectedComplaintForDetail.image ? (
-                    <img
-                      src={`${API_BASE_URL}${selectedComplaintForDetail.image}`}
-                      alt="Reported Issue"
+                    <button
+                      type="button"
                       onClick={() => {
-                        setPreviewImageUrl(`${API_BASE_URL}${selectedComplaintForDetail.image}`);
+                        setPreviewImageUrl(getMediaUrl(selectedComplaintForDetail.image));
                         setShowImagePreview(true);
                       }}
-                      style={{
-                        width: '100%',
-                        height: '200px',
-                        objectFit: 'cover',
-                        borderRadius: 'var(--radius-md)',
-                        border: '1px solid var(--border)',
-                        cursor: 'zoom-in',
-                      }}
-                    />
+                      aria-label="Inspect full reported image"
+                      style={{ width: '100%', padding: 0, border: 'none', background: 'none' }}
+                    >
+                      <img src={getMediaUrl(selectedComplaintForDetail.image)} alt="Reported Issue" style={{ width: '100%', height: '190px', objectFit: 'cover', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)' }} />
+                    </button>
                   ) : (
                     <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>No reported image</div>
                   )}
                 </div>
 
                 <div className="cs-card" style={{ padding: 'var(--space-4)', backgroundColor: 'var(--bg-page)' }}>
-                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '8px' }}>
-                    {t('resolved_evidence')}
-                  </div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '8px' }}>{t('resolved_evidence')}</div>
                   {selectedComplaintForDetail.resolvedImage ? (
-                    <img
-                      src={`${API_BASE_URL}${selectedComplaintForDetail.resolvedImage}`}
-                      alt="Resolved Evidence"
+                    <button
+                      type="button"
                       onClick={() => {
-                        setPreviewImageUrl(`${API_BASE_URL}${selectedComplaintForDetail.resolvedImage}`);
+                        setPreviewImageUrl(getMediaUrl(selectedComplaintForDetail.resolvedImage));
                         setShowImagePreview(true);
                       }}
-                      style={{
-                        width: '100%',
-                        height: '200px',
-                        objectFit: 'cover',
-                        borderRadius: 'var(--radius-md)',
-                        border: '1px solid var(--positive-border)',
-                        cursor: 'zoom-in',
-                      }}
-                    />
+                      aria-label="Inspect full resolution image"
+                      style={{ width: '100%', padding: 0, border: 'none', background: 'none' }}
+                    >
+                      <img src={getMediaUrl(selectedComplaintForDetail.resolvedImage)} alt="Resolved Evidence" style={{ width: '100%', height: '190px', objectFit: 'cover', borderRadius: 'var(--radius-md)', border: '1px solid var(--positive-border)' }} />
+                    </button>
                   ) : (
                     <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>No resolution image yet</div>
                   )}
@@ -1881,32 +1642,16 @@ const CitizenDashboard = () => {
       {/* Feedback Modal */}
       {showFeedbackModal && (
         <div className="cs-modal-overlay" onClick={() => setShowFeedbackModal(false)}>
-          <div
-            className="cs-modal"
-            role="dialog"
-            aria-modal="true"
-            style={{ maxWidth: '440px', padding: 'var(--space-6)' }}
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div className="cs-modal" role="dialog" aria-modal="true" style={{ maxWidth: '440px', padding: 'var(--space-6)' }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-3)' }}>
-              <h2 style={{ fontSize: '18px', fontWeight: 500, color: 'var(--text-primary)' }}>
-                Rate resolution
-              </h2>
-              <button
-                type="button"
-                className="cs-btn cs-btn-ghost cs-btn-sm"
-                style={{ width: '32px', padding: 0 }}
-                onClick={() => setShowFeedbackModal(false)}
-                aria-label="Close modal"
-              >
+              <h2 style={{ fontSize: '18px', fontWeight: 500 }}>Rate resolution</h2>
+              <button type="button" className="cs-btn cs-btn-ghost cs-btn-sm" style={{ width: '32px', padding: 0 }} onClick={() => setShowFeedbackModal(false)} aria-label="Close modal">
                 <X size={16} strokeWidth={1.5} />
               </button>
             </div>
             <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: 'var(--space-5)' }}>
-              How satisfied are you with the resolution of report{' '}
-              <span className="mono">{selectedComplaintForFeedback?.complaintId}</span>
+              How satisfied are you with report <span className="mono">{selectedComplaintForFeedback?.complaintId}</span>?
             </p>
-
             <form onSubmit={handleFeedbackSubmit}>
               <div style={{ display: 'flex', justifyContent: 'center', gap: 'var(--space-2)', marginBottom: 'var(--space-5)' }}>
                 {[1, 2, 3, 4, 5].map((star) => (
@@ -1925,87 +1670,71 @@ const CitizenDashboard = () => {
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      transition: 'background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out)',
                     }}
                   >
-                    <Star
-                      size={18}
-                      strokeWidth={1.5}
-                      fill={star <= feedbackRating ? 'currentColor' : 'none'}
-                    />
+                    <Star size={18} strokeWidth={1.5} fill={star <= feedbackRating ? 'currentColor' : 'none'} />
                   </button>
                 ))}
               </div>
-
               <div style={{ marginBottom: 'var(--space-5)' }}>
-                <label htmlFor="feedback-comment" style={{ display: 'block', fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '6px' }}>
-                  Comments (optional)
-                </label>
-                <textarea
-                  id="feedback-comment"
-                  className="cs-textarea"
-                  value={feedbackComment}
-                  onChange={(e) => setFeedbackComment(e.target.value)}
-                  placeholder="Share details about the repair quality"
-                />
+                <label htmlFor="feedback-comment" style={{ display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '6px' }}>Comments (optional)</label>
+                <textarea id="feedback-comment" className="cs-textarea" value={feedbackComment} onChange={(e) => setFeedbackComment(e.target.value)} placeholder="Share details about the repair quality" />
               </div>
-
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-3)' }}>
-                <button
-                  type="button"
-                  className="cs-btn cs-btn-secondary"
-                  onClick={() => setShowFeedbackModal(false)}
-                >
-                  {t('cancel')}
-                </button>
-                <button
-                  type="submit"
-                  className="cs-btn cs-btn-accent"
-                  disabled={feedbackRating === 0}
-                >
-                  Submit feedback
-                </button>
+                <button type="button" className="cs-btn cs-btn-secondary" onClick={() => setShowFeedbackModal(false)}>{t('cancel')}</button>
+                <button type="submit" className="cs-btn cs-btn-accent" disabled={feedbackRating === 0}>Submit feedback</button>
               </div>
             </form>
           </div>
         </div>
       )}
 
-      {/* Fullscreen Image Preview */}
-      {showImagePreview && (
-        <div
-          className="cs-modal-overlay"
-          style={{ zIndex: 3100 }}
-          onClick={() => setShowImagePreview(false)}
-        >
-          <div
-            style={{ position: 'relative', maxWidth: '90vw', maxHeight: '88vh' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onClick={() => setShowImagePreview(false)}
-              aria-label="Close image preview"
-              className="cs-btn cs-btn-secondary cs-btn-sm"
-              style={{ position: 'absolute', top: '12px', right: '12px', zIndex: 2 }}
-            >
-              <X size={16} strokeWidth={1.5} />
-            </button>
-            <img
-              src={previewImageUrl}
-              alt="Full resolution evidence"
-              style={{
-                maxWidth: '90vw',
-                maxHeight: '88vh',
-                borderRadius: 'var(--radius-lg)',
-                objectFit: 'contain',
-                backgroundColor: 'var(--bg-dark)',
-              }}
-            />
+      {/* Delete Account Confirmation Modal */}
+      {showDeleteAccountModal && (
+        <div className="cs-modal-overlay" onClick={() => !deletingAccount && setShowDeleteAccountModal(false)}>
+          <div className="cs-modal" role="dialog" aria-modal="true" style={{ maxWidth: '420px', padding: 'var(--space-6)' }} onClick={(e) => e.stopPropagation()}>
+            <h2 style={{ fontSize: '18px', fontWeight: 500, color: 'var(--danger)' }}>Delete your account</h2>
+            <p style={{ marginTop: '8px', fontSize: '14px', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              Enter your password to permanently erase your citizen profile and uploaded reports.
+            </p>
+            <div style={{ marginTop: 'var(--space-4)' }}>
+              <label htmlFor="delete-acc-password" style={{ display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '6px' }}>
+                Password
+              </label>
+              <input
+                id="delete-acc-password"
+                type="password"
+                className="cs-input"
+                value={deletePassword}
+                onChange={(e) => setDeletePassword(e.target.value)}
+                required
+              />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-3)', marginTop: 'var(--space-5)' }}>
+              <button type="button" className="cs-btn cs-btn-secondary" onClick={() => setShowDeleteAccountModal(false)} disabled={deletingAccount}>
+                Cancel
+              </button>
+              <button type="button" className="cs-btn cs-btn-danger" onClick={handleConfirmDeleteAccount} disabled={deletingAccount || !deletePassword}>
+                {deletingAccount ? 'Deleting' : 'Delete permanently'}
+              </button>
+            </div>
           </div>
         </div>
       )}
 
+      {/* Fullscreen Image Preview */}
+      {showImagePreview && (
+        <div className="cs-modal-overlay" style={{ zIndex: 3100 }} onClick={() => setShowImagePreview(false)}>
+          <div style={{ position: 'relative', maxWidth: '90vw', maxHeight: '88vh' }} onClick={(e) => e.stopPropagation()}>
+            <button type="button" onClick={() => setShowImagePreview(false)} aria-label="Close image preview" className="cs-btn cs-btn-secondary cs-btn-sm" style={{ position: 'absolute', top: '12px', right: '12px', zIndex: 2 }}>
+              <X size={16} strokeWidth={1.5} />
+            </button>
+            <img src={previewImageUrl} alt="Full resolution evidence" style={{ maxWidth: '90vw', maxHeight: '88vh', borderRadius: 'var(--radius-lg)', objectFit: 'contain', backgroundColor: 'var(--bg-dark)' }} />
+          </div>
+        </div>
+      )}
+
+      <ConfirmModal isOpen={false} onCancel={() => {}} onConfirm={() => {}} />
       <Chatbot />
     </AppShell>
   );

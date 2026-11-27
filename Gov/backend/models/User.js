@@ -5,11 +5,24 @@ const userSchema = mongoose.Schema(
     name: {
       type: String,
       required: true,
+      trim: true,
+      maxlength: 120,
     },
+    adharHash: {
+      type: String,
+      unique: true,
+      sparse: true,
+    },
+    adharLast4: {
+      type: String,
+      match: /^[0-9]{4}$/,
+    },
+    // Legacy migration support only — new registrations store adharHash + adharLast4 only
     adharNumber: {
       type: String,
-      required: true,
       unique: true,
+      sparse: true,
+      select: false,
     },
     citizenId: {
       type: String,
@@ -20,6 +33,7 @@ const userSchema = mongoose.Schema(
       type: String,
       required: true,
       unique: true,
+      match: /^[0-9]{10}$/,
     },
     password: {
       type: String,
@@ -50,17 +64,33 @@ const userSchema = mongoose.Schema(
         default: false,
       },
     },
-    otp: {
-      type: String,
+    tokenVersion: {
+      type: Number,
+      default: 0,
     },
-    otpExpires: {
+    isSuspended: {
+      type: Boolean,
+      default: false,
+    },
+    mustChangePassword: {
+      type: Boolean,
+      default: false,
+    },
+    failedLoginAttempts: {
+      type: Number,
+      default: 0,
+    },
+    lockUntil: {
       type: Date,
+      default: null,
     },
   },
   {
     timestamps: true,
   }
 );
+
+userSchema.index({ userType: 1, department: 1 });
 
 const User = mongoose.model('User', userSchema);
 

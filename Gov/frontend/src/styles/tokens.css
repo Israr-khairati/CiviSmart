@@ -25,6 +25,7 @@
   --accent-hover: #153e6f;
   --accent-subtle: #edf2f8;
   --accent-border: rgba(27, 77, 137, 0.22);
+  --focus-ring: rgba(27, 77, 137, 0.22);
 
   /* Toned semantic status colors */
   --positive: #157347;

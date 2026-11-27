@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import ReactDOM from 'react-dom';
 import { Building2, MapPin, ChevronRight, Search } from 'lucide-react';
+import { loadGoogleMaps } from '../utils/loadGoogleMaps';
 
 const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQuery = '' }) => {
   const { t } = useTranslation();
@@ -19,6 +20,10 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
   const lastSetLocation = useRef({ lat: null, lng: null });
 
   useEffect(() => {
+    loadGoogleMaps();
+  }, []);
+
+  useEffect(() => {
     const container = document.getElementById('map-only-container');
     if (container) {
       setMapContainer(container);
@@ -33,7 +38,7 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
 
   const fetchNominatimAddress = async (lat, lng, signal) => {
     const response = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
+      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&zoom=18&addressdetails=1`,
       {
         headers: {
           'User-Agent': 'CiviSmart-Gov/1.0',
@@ -47,17 +52,13 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
     if (data.address) {
       const addr = data.address;
       const parts = [];
-
       if (addr.house_number) parts.push(addr.house_number);
       if (addr.road) parts.push(addr.road);
       if (addr.suburb || addr.neighbourhood) parts.push(addr.suburb || addr.neighbourhood);
       if (addr.city_district) parts.push(addr.city_district);
       if (addr.city || addr.town || addr.village) parts.push(addr.city || addr.town || addr.village);
       if (addr.postcode) parts.push(addr.postcode);
-
-      if (parts.length > 0) {
-        return parts.join(', ');
-      }
+      if (parts.length > 0) return parts.join(', ');
     }
 
     return data.display_name || '';
@@ -81,10 +82,8 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
           (async () => {
             const geocoder = new window.google.maps.Geocoder();
             const latlng = { lat: parseFloat(lat), lng: parseFloat(lng) };
-
             return new Promise((resolve, reject) => {
               const timeoutId = setTimeout(() => reject(new Error('Google timeout')), 2000);
-
               geocoder.geocode({ location: latlng }, (results, status) => {
                 clearTimeout(timeoutId);
                 if (status === 'OK' && results[0]) {
@@ -106,8 +105,7 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
         return address;
       }
       return fetchId === activeFetchId.current ? address : null;
-    } catch (error) {
-      if (error.name === 'AbortError') return fetchId === activeFetchId.current ? '' : null;
+    } catch (_error) {
       return fetchId === activeFetchId.current ? '' : null;
     }
   };
@@ -132,28 +130,24 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
       const response = await fetch(
         `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=5&addressdetails=1&countrycodes=in${biasParams}`,
         {
-          headers: {
-            'User-Agent': 'CiviSmart-Gov/1.0 (contact: support@civismart.gov)',
-          },
+          headers: { 'User-Agent': 'CiviSmart-Gov/1.0' },
           signal: controller.signal,
         }
       );
 
       clearTimeout(timeoutId);
-
-      if (!response.ok) {
-        throw new Error(`Nominatim error: ${response.status}`);
-      }
+      if (!response.ok) throw new Error(`Nominatim error: ${response.status}`);
 
       const data = await response.json();
-      const formatted = data.map((item) => ({
-        display_name: item.display_name,
-        lat: item.lat,
-        lon: item.lon,
-        isGoogle: false,
-      }));
-      setSuggestions(formatted);
-    } catch (error) {
+      setSuggestions(
+        data.map((item) => ({
+          display_name: item.display_name,
+          lat: item.lat,
+          lon: item.lon,
+          isGoogle: false,
+        }))
+      );
+    } catch (_error) {
       setSuggestions([]);
     } finally {
       setIsSearching(false);
@@ -173,25 +167,20 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
     try {
       if (window.google && window.google.maps && window.google.maps.places) {
         const service = new window.google.maps.places.AutocompleteService();
-
-        const googleTimeout = setTimeout(() => {
-          fetchNominatimSearch(query);
-        }, 3500);
+        const googleTimeout = setTimeout(() => fetchNominatimSearch(query), 3500);
 
         service.getPlacePredictions(
-          {
-            input: query,
-            componentRestrictions: { country: 'in' },
-          },
+          { input: query, componentRestrictions: { country: 'in' } },
           (predictions, status) => {
             clearTimeout(googleTimeout);
             if (status === window.google.maps.places.PlacesServiceStatus.OK && predictions) {
-              const formattedSuggestions = predictions.map((p) => ({
-                display_name: p.description,
-                place_id: p.place_id,
-                isGoogle: true,
-              }));
-              setSuggestions(formattedSuggestions);
+              setSuggestions(
+                predictions.map((p) => ({
+                  display_name: p.description,
+                  place_id: p.place_id,
+                  isGoogle: true,
+                }))
+              );
               setIsSearching(false);
             } else {
               fetchNominatimSearch(query);
@@ -202,7 +191,7 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
       }
 
       await fetchNominatimSearch(query);
-    } catch (error) {
+    } catch (_error) {
       setSuggestions([]);
       setIsSearching(false);
     }
@@ -255,9 +244,7 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
   useEffect(() => {
     if (externalSearchQuery && externalSearchQuery !== lastSearchedQuery.current) {
       if (searchTimeout.current) clearTimeout(searchTimeout.current);
-      searchTimeout.current = setTimeout(() => {
-        handleSearch(externalSearchQuery);
-      }, 500);
+      searchTimeout.current = setTimeout(() => handleSearch(externalSearchQuery), 500);
       return () => clearTimeout(searchTimeout.current);
     }
     if (!externalSearchQuery) {
@@ -281,29 +268,25 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
       }).setView([lat, lng], 15);
       lastSetLocation.current = { lat, lng };
 
-      const googleStreets = L.tileLayer('http://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
-        maxZoom: 20,
-        subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
-        attribution: 'Map data &copy; Google',
-      });
-
-      const googleHybrid = L.tileLayer('http://{s}.google.com/vt/lyrs=s,h&x={x}&y={y}&z={z}', {
-        maxZoom: 20,
-        subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
-        attribution: 'Map data &copy; Google',
-      });
-
       const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
         attribution: '&copy; OpenStreetMap contributors',
       });
 
-      googleStreets.addTo(mapInstance.current);
+      const cartoStreets = L.tileLayer(
+        'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+        {
+          maxZoom: 20,
+          attribution: '&copy; OpenStreetMap &copy; CARTO',
+        }
+      );
+
+      osm.addTo(mapInstance.current);
 
       L.control
         .layers({
-          'Google Streets': googleStreets,
-          'Google Hybrid': googleHybrid,
           OpenStreetMap: osm,
+          'Street Voyager': cartoStreets,
         })
         .addTo(mapInstance.current);
 
@@ -312,9 +295,7 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
       mapInstance.current.on('click', async (e) => {
         const { lat: cLat, lng: cLng } = e.latlng;
         lastSetLocation.current = { lat: cLat, lng: cLng };
-        if (markerRef.current) {
-          markerRef.current.setLatLng(e.latlng);
-        }
+        if (markerRef.current) markerRef.current.setLatLng(e.latlng);
 
         const cacheKey = `${cLat.toFixed(5)},${cLng.toFixed(5)}`;
         if (geocodeCache.current.has(cacheKey)) {
@@ -325,7 +306,6 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
         }
 
         onLocationSelect(cLat, cLng, null);
-
         const address = await fetchAddress(cLat, cLng);
         if (address !== null) {
           onLocationSelect(cLat, cLng, address);
@@ -334,8 +314,7 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
       });
 
       markerRef.current.on('dragend', async (event) => {
-        const position = event.target.getLatLng();
-        const { lat: dLat, lng: dLng } = position;
+        const { lat: dLat, lng: dLng } = event.target.getLatLng();
         lastSetLocation.current = { lat: dLat, lng: dLng };
 
         const cacheKey = `${dLat.toFixed(5)},${dLng.toFixed(5)}`;
@@ -347,7 +326,6 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
         }
 
         onLocationSelect(dLat, dLng, null);
-
         const address = await fetchAddress(dLat, dLng);
         if (address !== null) {
           onLocationSelect(dLat, dLng, address);
@@ -362,45 +340,21 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
       }
     };
 
-    if (initialLocation && initialLocation.latitude) {
+    if (initialLocation && Number.isFinite(initialLocation.latitude)) {
       initMap(initialLocation.latitude, initialLocation.longitude);
+    } else if (
+      (window.isSecureContext ||
+        window.location.hostname === 'localhost' ||
+        window.location.hostname === '127.0.0.1') &&
+      navigator.geolocation
+    ) {
+      navigator.geolocation.getCurrentPosition(
+        (position) => initMap(position.coords.latitude, position.coords.longitude),
+        () => initMap(15.3647, 75.124),
+        { timeout: 5000, enableHighAccuracy: true, maximumAge: 0 }
+      );
     } else {
-      const tryIpFallback = async () => {
-        try {
-          const response = await fetch('https://ipapi.co/json/');
-          const data = await response.json();
-          if (data.latitude && data.longitude) {
-            initMap(data.latitude, data.longitude);
-          } else {
-            initMap(15.3647, 75.124);
-          }
-        } catch (error) {
-          initMap(15.3647, 75.124);
-        }
-      };
-
-      const tryGeolocation = () => {
-        if (
-          !window.isSecureContext &&
-          window.location.hostname !== 'localhost' &&
-          window.location.hostname !== '127.0.0.1'
-        ) {
-          tryIpFallback();
-          return;
-        }
-
-        if (navigator.geolocation) {
-          navigator.geolocation.getCurrentPosition(
-            (position) => initMap(position.coords.latitude, position.coords.longitude),
-            () => tryIpFallback(),
-            { timeout: 5000, enableHighAccuracy: true, maximumAge: 0 }
-          );
-        } else {
-          tryIpFallback();
-        }
-      };
-
-      tryGeolocation();
+      initMap(15.3647, 75.124);
     }
 
     return () => {
@@ -413,17 +367,13 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
   }, [mapContainer]);
 
   useEffect(() => {
-    if (mapInstance.current && initialLocation && initialLocation.latitude) {
+    if (mapInstance.current && initialLocation && Number.isFinite(initialLocation.latitude)) {
       const { latitude, longitude } = initialLocation;
-
       if (latitude !== lastSetLocation.current.lat || longitude !== lastSetLocation.current.lng) {
         const newPos = [latitude, longitude];
         mapInstance.current.setView(newPos, 15);
         lastSetLocation.current = { lat: latitude, lng: longitude };
-
-        if (markerRef.current) {
-          markerRef.current.setLatLng(newPos);
-        }
+        if (markerRef.current) markerRef.current.setLatLng(newPos);
       }
     }
   }, [initialLocation]);
@@ -468,7 +418,7 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
       `}</style>
 
       {showSuggestions && (suggestions.length > 0 || isSearching) && (
-        <div className="cs-map-suggestions">
+        <div className="cs-map-suggestions" role="listbox" aria-label="Address suggestions">
           {isSearching && suggestions.length === 0 ? (
             <div
               style={{
@@ -490,6 +440,8 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
                 <button
                   key={i}
                   type="button"
+                  role="option"
+                  aria-selected="false"
                   className="cs-map-suggestion-row"
                   onMouseDown={(e) => {
                     e.preventDefault();
@@ -510,11 +462,7 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
                       flexShrink: 0,
                     }}
                   >
-                    {s.isGoogle ? (
-                      <Building2 size={16} strokeWidth={1.5} />
-                    ) : (
-                      <MapPin size={16} strokeWidth={1.5} />
-                    )}
+                    {s.isGoogle ? <Building2 size={16} strokeWidth={1.5} /> : <MapPin size={16} strokeWidth={1.5} />}
                   </span>
                   <span style={{ flex: 1, minWidth: 0 }}>
                     <span
@@ -559,9 +507,7 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
                   color: 'var(--text-muted)',
                 }}
               >
-                <span>
-                  {suggestions.some((s) => s.isGoogle) ? 'Data from Google' : 'Data from OpenStreetMap'}
-                </span>
+                <span>{suggestions.some((s) => s.isGoogle) ? 'Data from Google' : 'Data from OpenStreetMap'}</span>
                 <span className="mono">
                   {suggestions.length} {t('map_results')}
                 </span>
@@ -581,21 +527,16 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
             >
               <Search size={18} strokeWidth={1.5} style={{ color: 'var(--text-muted)' }} />
               <div style={{ fontSize: '13px', fontWeight: 500 }}>
-                {t('map_no_results')} "{externalSearchQuery}"
+                {t('map_no_results')} &ldquo;{externalSearchQuery}&rdquo;
               </div>
-              <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                {t('map_try_specific')}
-              </div>
+              <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{t('map_try_specific')}</div>
             </div>
           ) : null}
         </div>
       )}
 
       {mapContainer &&
-        ReactDOM.createPortal(
-          <div ref={mapRef} style={{ width: '100%', height: '100%' }} />,
-          mapContainer
-        )}
+        ReactDOM.createPortal(<div ref={mapRef} style={{ width: '100%', height: '100%' }} />, mapContainer)}
     </>
   );
 };

@@ -1,3 +1,8 @@
-# https://www.robotstxt.org/robotstxt.html
 User-agent: *
-Disallow:
+Disallow: /dashboard
+Disallow: /officer-dashboard
+Disallow: /admin-dashboard
+Disallow: /admin-portal
+Disallow: /api/
+
+Sitemap: /sitemap.xml

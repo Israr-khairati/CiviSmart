@@ -7,6 +7,9 @@ import joblib
 from PIL import Image, ImageChops, ImageEnhance
 from PIL.ExifTags import TAGS, GPSTAGS
 
+# Guard against decompression-bomb / oversized image memory exhaustion
+Image.MAX_IMAGE_PIXELS = 40_000_000
+
 # Garbage Model Constants
 GARBAGE_MODEL_PATH = os.path.join(os.path.dirname(__file__), '..', 'garbage_model_sklearn.pkl')
 IMG_SIZE_HOG = (64, 64)
@@ -223,6 +226,8 @@ def verify_authenticity(image_path, category='Garbage'):
         
         # 4. Sharpness/Blur Analysis (20% weight)
         img_cv = cv2.imread(image_path)
+        if img_cv is None:
+            return results
         gray = cv2.cvtColor(img_cv, cv2.COLOR_BGR2GRAY)
         laplacian_var = cv2.Laplacian(gray, cv2.CV_64F).var()
         results["details"]["sharpness"] = float(laplacian_var)

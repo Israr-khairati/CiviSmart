@@ -2,7 +2,7 @@ import os
 import sys
 import json
 import torch
-from transformers import AutoTokenizer, AutoModelForSequenceClassification, AutoModelForCausalLM, pipeline
+from transformers import pipeline
 
 # Suppress warnings
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
@@ -268,18 +268,18 @@ def _get_intent_responses():
         "profile_edit": "**Edit Profile:** 👤\n1. Open the **Profile tab**.\n2. Click **Edit Profile**.\n3. Update your **Name** or **Mobile Number**.\n4. Click **Save Changes**.",
         "voice_help": "**Voice Reporting:** 🎤\n- Uses a **voice-to-text** flow.\n- If upload fails, check **microphone permission**.\n- Try a short, clear recording.",
         "chatbot_help": "**I can help with:** 🤖\n- 📝 Reporting issues\n- 🚦 Tracking status\n- 🔐 Login/Registration\n- 🗺️ Map/Location\n- 📸 Upload rules\n- 🧠 AI checks (authenticity/priority)\n- 👮 Officer/Admin workflows",
-        "api_help": "**API Help:** 🔌\nBackend APIs use **Bearer token auth**. Common routes:\n- `/api/users` (login/register/otp)\n- `/api/complaints` (create, list, update)\n- `/api/admin` (analytics)",
-        "deployment_help": "**Deployment:** 🚀\n1. Start **Backend Server**.\n2. Start **React Frontend**.\n3. Ensure `.env` vars (JWT_SECRET, DB_URI) are set.",
+        "api_help": "Sign in to access resident, officer, or administrator portal features based on your assigned role.",
+        "deployment_help": "Refer to the repository README and `.env.example` files for production configuration and setup details.",
         "roles_permissions": "**Roles:** 👥\n- **Citizen**: Raise/track/feedback.\n- **Officer**: Manage status & resolution evidence.\n- **Admin**: Analytics & user management.\n\n*Access Denied? You might be logged in with the wrong role.*",
         "complaint_rules": "**Complaint Rules:** ⚠️\n- **Address/Location** required.\n- **Real Photo** recommended for faster processing.\n- **Valid Description** helps officers understand the issue.",
         "admin_analytics": "**Admin Analytics:** 📊\n- City-wide complaint view.\n- **Filters** by category/status.\n- **Hotspots/Heatmap** insights.\n- **Resolution tracking** for decision making.",
         "officer_workflow": "**Officer Workflow:** 👮\n1. **User Dashboard** to pick complaints.\n2. Move to **In Progress**.\n3. Mark **Resolved** with a **resolution photo**.\n\n*This updates the citizen’s dashboard instantly.*",
-        "security_privacy": "**Security & Privacy:** 🔒\n- Data is tied to your account.\n- Location is used **only** for mapping issues.\n- Only **authorized roles** can access specific data.",
-        "contact_support": "**Need Help?** 📞\nContact support at `support@civismart.gov` or use the in-app **Help** section.",
-        "troubleshooting": "**Troubleshooting:** 🛠️\n- **Refresh** the page.\n- Check **Network** connection.\n- **Log out** and log back in.\n- **Upload error?** Try a smaller JPG/PNG.\n- **Empty Dashboard?** Check your role.",
-        "out_of_scope": "**I can help with CiviSmart!** 🏙️\nAsk me about:\n- 📝 Complaints & Tracking\n- 🔐 Login & Accounts\n- 🔔 Notifications\n- 🧠 AI Features",
-        "emergency_contact": "**Emergency:** 🚨\nFor immediate danger, please dial **100** (Police) or **101** (Fire) or **108** (Ambulance). CiviSmart is for **non-emergency** civic issues only.",
-        "delete_account": "**Delete Account:** 🗑️\nTo delete your account, please go to **Profile** → **Settings** → **Delete Account**. \n\n*Note: This action is irreversible.*",
+        "security_privacy": "**Security & Privacy:**\n- Aadhaar identifiers are protected with keyed cryptographic hashing (only the last 4 digits are displayed).\n- Sessions use protected HttpOnly cookies and uploaded evidence is restricted to authorized roles.\n- See `/privacy` for full details.",
+        "contact_support": "**Support:** Check your municipal dashboard notifications or contact your local ward office for assistance.",
+        "troubleshooting": "**Troubleshooting:**\n- Check your network connection.\n- Ensure photos are valid JPG/PNG files under 5 MB.\n- Sign out and sign back in if your session expired.",
+        "out_of_scope": "**I can help with CiviSmart!**\nAsk me about filing complaints, tracking status, map pins, photo rules, or account settings.",
+        "emergency_contact": "**Emergency:** For immediate danger, dial **112** / **100** (Police), **101** (Fire), or **108** (Ambulance). CiviSmart handles non-emergency civic issues only.",
+        "delete_account": "**Delete Account:** Open your **Profile** tab, choose **Delete account**, and confirm with your password. This permanently deletes your account and reports.",
         "upload_error": "**Upload Error?** ⚠️\n- Check if file is **JPG/PNG**.\n- Ensure size is under **5MB**.\n- Try a **stable network**.\n\n*If it persists, try re-logging in.*",
     }
     return _cached_responses

@@ -4,13 +4,13 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useTranslation } from 'react-i18next';
 import { MessageSquare, Send, X } from 'lucide-react';
+import { SOCKET_URL } from '../config/api';
+import { readSessionUser } from '../utils/storage';
 
 const Chatbot = () => {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState([
-    { text: t('chatbot_greeting'), isBot: true },
-  ]);
+  const [messages, setMessages] = useState([{ text: t('chatbot_greeting'), isBot: true }]);
   const [input, setInput] = useState('');
   const [socket, setSocket] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -18,7 +18,7 @@ const Chatbot = () => {
   const currentStreamId = useRef(null);
 
   useEffect(() => {
-    const newSocket = io('http://localhost:5005');
+    const newSocket = io(SOCKET_URL, { withCredentials: true });
     setSocket(newSocket);
 
     newSocket.on('chatbot_response', (data) => {
@@ -32,13 +32,9 @@ const Chatbot = () => {
 
       setMessages((prev) => {
         const lastMsg = prev[prev.length - 1];
-
         if (lastMsg && lastMsg.isBot && currentStreamId.current === interactionId) {
           const updatedMessages = [...prev];
-          updatedMessages[updatedMessages.length - 1] = {
-            ...lastMsg,
-            text: lastMsg.text + text,
-          };
+          updatedMessages[updatedMessages.length - 1] = { ...lastMsg, text: lastMsg.text + text };
           return updatedMessages;
         }
         currentStreamId.current = interactionId;
@@ -56,9 +52,7 @@ const Chatbot = () => {
 
   useEffect(() => {
     setMessages((prev) =>
-      prev.length === 1 && prev[0].isBot
-        ? [{ text: t('chatbot_greeting'), isBot: true }]
-        : prev
+      prev.length === 1 && prev[0].isBot ? [{ text: t('chatbot_greeting'), isBot: true }] : prev
     );
   }, [t]);
 
@@ -79,20 +73,14 @@ const Chatbot = () => {
   const handleSend = () => {
     if (!input.trim() || isLoading) return;
 
-    const userMessage = { text: input, isBot: false };
-    setMessages((prev) => [...prev, userMessage]);
+    setMessages((prev) => [...prev, { text: input, isBot: false }]);
     setIsLoading(true);
 
     if (socket) {
-      const userInfo = localStorage.getItem('userInfo')
-        ? JSON.parse(localStorage.getItem('userInfo'))
-        : null;
+      const userInfo = readSessionUser();
       socket.emit('chatbot_query', {
         query: input,
-        userId: userInfo ? userInfo._id : 'anonymous',
-        context: `The user is currently on the ${window.location.pathname} page. User role: ${
-          userInfo ? userInfo.role || userInfo.userType : 'unknown'
-        }.`,
+        context: `Page: ${window.location.pathname}. Role: ${userInfo ? userInfo.userType : 'guest'}.`,
       });
     }
 
@@ -132,12 +120,8 @@ const Chatbot = () => {
             background-color var(--duration-fast) var(--ease-out),
             transform var(--duration-fast) var(--ease-out);
         }
-        .cs-chat-toggle:hover {
-          background-color: #292b30;
-        }
-        .cs-chat-toggle:active {
-          transform: scale(0.98);
-        }
+        .cs-chat-toggle:hover { background-color: #292b30; }
+        .cs-chat-toggle:active { transform: scale(0.98); }
         .cs-chat-close {
           width: 28px;
           height: 28px;
@@ -148,14 +132,8 @@ const Chatbot = () => {
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          transition:
-            background-color var(--duration-fast) var(--ease-out),
-            color var(--duration-fast) var(--ease-out);
         }
-        .cs-chat-close:hover {
-          background-color: var(--bg-raised);
-          color: var(--text-primary);
-        }
+        .cs-chat-close:hover { background-color: var(--bg-raised); color: var(--text-primary); }
         .cs-chat-send {
           width: 36px;
           height: 36px;
@@ -165,22 +143,10 @@ const Chatbot = () => {
           align-items: center;
           justify-content: center;
           flex-shrink: 0;
-          transition:
-            background-color var(--duration-fast) var(--ease-out),
-            transform var(--duration-fast) var(--ease-out);
-        }
-        .cs-chat-send:active:not(:disabled) {
-          transform: scale(0.98);
         }
         @keyframes cs-chat-open {
-          from {
-            opacity: 0;
-            transform: translateY(6px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
+          from { opacity: 0; transform: translateY(6px); }
+          to { opacity: 1; transform: translateY(0); }
         }
       `}</style>
 
@@ -243,49 +209,12 @@ const Chatbot = () => {
                   <ReactMarkdown
                     remarkPlugins={[remarkGfm]}
                     components={{
-                      p: ({ node, ...props }) => (
-                        <p style={{ margin: '0 0 8px 0' }} {...props} />
-                      ),
-                      ul: ({ node, ...props }) => (
-                        <ul style={{ margin: '0 0 8px 0', paddingLeft: '18px' }} {...props} />
-                      ),
-                      ol: ({ node, ...props }) => (
-                        <ol style={{ margin: '0 0 8px 0', paddingLeft: '18px' }} {...props} />
-                      ),
-                      li: ({ node, ...props }) => (
-                        <li style={{ margin: '4px 0' }} {...props} />
-                      ),
-                      code: ({ node, inline, ...props }) =>
-                        inline ? (
-                          <code
-                            style={{
-                              backgroundColor: 'var(--bg-raised)',
-                              padding: '2px 4px',
-                              borderRadius: '4px',
-                              fontFamily: 'var(--font-mono)',
-                              fontSize: '12px',
-                            }}
-                            {...props}
-                          />
-                        ) : (
-                          <pre
-                            style={{
-                              backgroundColor: 'var(--bg-raised)',
-                              padding: '8px',
-                              borderRadius: '6px',
-                              overflowX: 'auto',
-                              fontFamily: 'var(--font-mono)',
-                              fontSize: '12px',
-                            }}
-                          >
-                            <code {...props} />
-                          </pre>
-                        ),
-                      a: ({ node, children, ...props }) => (
-                        <a
-                          style={{ color: 'var(--accent)', textDecoration: 'underline' }}
-                          {...props}
-                        >
+                      p: ({ node: _n, ...props }) => <p style={{ margin: '0 0 8px 0' }} {...props} />,
+                      ul: ({ node: _n, ...props }) => <ul style={{ margin: '0 0 8px 0', paddingLeft: '18px' }} {...props} />,
+                      ol: ({ node: _n, ...props }) => <ol style={{ margin: '0 0 8px 0', paddingLeft: '18px' }} {...props} />,
+                      li: ({ node: _n, ...props }) => <li style={{ margin: '4px 0' }} {...props} />,
+                      a: ({ node: _n, children, ...props }) => (
+                        <a style={{ color: 'var(--accent)', textDecoration: 'underline' }} {...props}>
                           {children}
                         </a>
                       ),

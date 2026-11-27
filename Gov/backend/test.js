@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 
-function runTest() {
+function runCheck() {
   const datasetPath = path.join(__dirname, 'nlp_dataset.json');
   const dataset = JSON.parse(fs.readFileSync(datasetPath, 'utf8'));
 
@@ -14,9 +14,9 @@ function runTest() {
 
   console.log('Complaint categories:', complaintCategories);
   console.log('User departments:', userDepartments);
-  console.log('NLP keywords include water_supply:', !!(dataset.keywords && dataset.keywords.water_supply));
-  console.log('Gemini enabled:', !!genAI);
+  console.log('NLP keywords include water_supply:', Boolean(dataset.keywords && dataset.keywords.water_supply));
+  console.log('Gemini enabled:', Boolean(genAI));
   console.log('Gemini model:', GEMINI_MODEL);
 }
 
-runTest();
+runCheck();

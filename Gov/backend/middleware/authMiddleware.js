@@ -1,60 +1,128 @@
 const jwt = require('jsonwebtoken');
 const asyncHandler = require('express-async-handler');
 const User = require('../models/User');
+const { getJwtSecret, isProduction } = require('../config/env');
+const { generateOpaqueToken, timingSafeEqualHex, sha256Hex } = require('../utils/crypto');
+const logger = require('../utils/logger');
 
-const protect = asyncHandler(async (req, res, next) => {
-  let token;
+const AUTH_COOKIE_NAME = 'civismart_token';
+const XSRF_COOKIE_NAME = 'XSRF-TOKEN';
 
-  if (
-    req.headers.authorization &&
-    req.headers.authorization.startsWith('Bearer')
-  ) {
-    try {
-      // Get token from header
-      token = req.headers.authorization.split(' ')[1];
-      console.log('🔑 Token found in header');
+function signUserToken(user) {
+  return jwt.sign(
+    { id: user._id.toString(), tv: user.tokenVersion || 0 },
+    getJwtSecret(),
+    { expiresIn: '1h' }
+  );
+}
 
-      // Verify token
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
-      console.log('✅ Token verified, user ID:', decoded.id);
+function getCookieBaseOptions() {
+  const prod = isProduction() || process.env.COOKIE_SECURE === 'true';
+  return {
+    secure: prod,
+    sameSite: 'lax',
+    path: '/',
+  };
+}
 
-      // Get user from the token
-      req.user = await User.findById(decoded.id).select('-password');
-      
-      if (!req.user) {
-        console.log('❌ User not found in database for ID:', decoded.id);
-        res.status(401);
-        throw new Error('Not authorized, user not found');
-      }
+function setAuthCookies(res, token) {
+  const base = getCookieBaseOptions();
+  res.cookie(AUTH_COOKIE_NAME, token, {
+    ...base,
+    httpOnly: true,
+    maxAge: 60 * 60 * 1000,
+  });
 
-      // Ensure permissions exist for older users
-      if (!req.user.permissions) {
-        req.user.permissions = {
-          canRead: true,
-          canWrite: true,
-          canDelete: false
-        };
-      } else {
-        // Handle cases where some fields might be missing within permissions
-        if (req.user.permissions.canRead === undefined) req.user.permissions.canRead = true;
-        if (req.user.permissions.canWrite === undefined) req.user.permissions.canWrite = true;
-        if (req.user.permissions.canDelete === undefined) req.user.permissions.canDelete = false;
-      }
+  const csrfToken = generateOpaqueToken(24);
+  res.cookie(XSRF_COOKIE_NAME, csrfToken, {
+    ...base,
+    httpOnly: false,
+    maxAge: 60 * 60 * 1000,
+  });
 
-      console.log('👤 User authenticated:', req.user.name, '| Permissions:', JSON.stringify(req.user.permissions));
-      next();
-    } catch (error) {
-      console.error('🚫 Auth middleware error:', error.message);
-      res.status(401);
-      throw new Error('Not authorized');
-    }
+  return csrfToken;
+}
+
+function clearAuthCookies(res) {
+  const base = getCookieBaseOptions();
+  res.clearCookie(AUTH_COOKIE_NAME, { ...base, httpOnly: true });
+  res.clearCookie(XSRF_COOKIE_NAME, { ...base, httpOnly: false });
+}
+
+function extractTokenFromRequest(req) {
+  if (req.cookies && req.cookies[AUTH_COOKIE_NAME]) {
+    return { token: req.cookies[AUTH_COOKIE_NAME], source: 'cookie' };
   }
+  if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
+    return { token: req.headers.authorization.split(' ')[1], source: 'bearer' };
+  }
+  return { token: null, source: null };
+}
+
+/**
+ * Protect route with verified JWT from HttpOnly cookie or Bearer header,
+ * plus double-submit CSRF validation for cookie-authenticated mutations.
+ */
+const protect = asyncHandler(async (req, res, next) => {
+  const { token, source } = extractTokenFromRequest(req);
 
   if (!token) {
-    console.log('⚠️ No token provided in headers');
     res.status(401);
     throw new Error('Not authorized, no token');
   }
+
+  // Enforce CSRF token header on state-changing cookie-authenticated requests
+  const method = req.method.toUpperCase();
+  if (source === 'cookie' && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    const cookieCsrf = req.cookies?.[XSRF_COOKIE_NAME];
+    const headerCsrf = req.headers['x-xsrf-token'] || req.headers['x-csrf-token'];
+    if (!cookieCsrf || !headerCsrf || !timingSafeEqualHex(sha256Hex(cookieCsrf), sha256Hex(String(headerCsrf)))) {
+      res.status(403);
+      throw new Error('Invalid CSRF token');
+    }
+  }
+
+  let decoded;
+  try {
+    decoded = jwt.verify(token, getJwtSecret());
+  } catch (error) {
+    logger.warn('Token verification failed', { requestId: req.requestId });
+    res.status(401);
+    throw new Error('Not authorized, invalid or expired session');
+  }
+
+  const user = await User.findById(decoded.id).select('-password -adharHash -adharNumber');
+  if (!user) {
+    res.status(401);
+    throw new Error('Not authorized, user not found');
+  }
+
+  if (user.isSuspended) {
+    res.status(403);
+    throw new Error('Account is suspended. Contact your administrator.');
+  }
+
+  const currentVersion = user.tokenVersion || 0;
+  if ((decoded.tv || 0) !== currentVersion) {
+    res.status(401);
+    throw new Error('Session has been revoked. Please sign in again.');
+  }
+
+  if (!user.permissions) {
+    user.permissions = { canRead: true, canWrite: true, canDelete: false };
+  } else {
+    if (user.permissions.canRead === undefined) user.permissions.canRead = true;
+    if (user.permissions.canWrite === undefined) user.permissions.canWrite = true;
+    if (user.permissions.canDelete === undefined) user.permissions.canDelete = false;
+  }
+
+  req.user = user;
+  logger.debug('Authenticated request', {
+    requestId: req.requestId,
+    userId: user._id.toString(),
+    userType: user.userType,
+  });
+  next();
 });
 
 const admin = (req, res, next) => {
@@ -75,15 +143,25 @@ const officer = (req, res, next) => {
   }
 };
 
-// Grant access to specific roles
 const authorize = (...roles) => {
   return (req, res, next) => {
-    if (!roles.includes(req.user.userType)) {
+    if (!req.user || !roles.includes(req.user.userType)) {
       res.status(403);
-      throw new Error(`User type ${req.user.userType} is not authorized to access this route`);
+      throw new Error('User role is not authorized to access this route');
     }
     next();
   };
 };
 
-module.exports = { protect, admin, officer, authorize };
+module.exports = {
+  protect,
+  admin,
+  officer,
+  authorize,
+  signUserToken,
+  setAuthCookies,
+  clearAuthCookies,
+  extractTokenFromRequest,
+  AUTH_COOKIE_NAME,
+  XSRF_COOKIE_NAME,
+};

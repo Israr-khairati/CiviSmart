@@ -9,6 +9,8 @@ pnpm-debug.log*
 .env
 .env.*
 Gov/backend/.env
+!.env.example
+!Gov/**/.env.example
 
 ### Backend generated uploads
 Gov/backend/uploads/

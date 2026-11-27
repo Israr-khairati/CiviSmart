@@ -921,16 +921,16 @@ const LandingPage = () => {
                 <button
                   type="button"
                   className="lp-footer-link"
-                  onClick={() => navigate('/login')}
+                  onClick={() => navigate('/privacy')}
                 >
-                  {t('footer_help_center')}
+                  Privacy policy
                 </button>
                 <button
                   type="button"
                   className="lp-footer-link"
-                  onClick={() => navigate('/login')}
+                  onClick={() => navigate('/terms')}
                 >
-                  {t('footer_contact')}
+                  Terms of service
                 </button>
                 <button
                   type="button"

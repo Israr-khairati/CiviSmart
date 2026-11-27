@@ -2,36 +2,37 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
 const dotenv = require('dotenv');
 const fs = require('fs');
 const path = require('path');
+const natural = require('natural');
+const mongoose = require('mongoose');
+const logger = require('./logger');
 
 dotenv.config();
 
-// Load NLP Dataset for keyword spelling handling
+const AI_TIMEOUT_MS = parseInt(process.env.AI_TIMEOUT_MS, 10) || 12000;
+
 let nlpDataset = { keywords: {} };
 try {
   const datasetPath = path.join(__dirname, '..', 'nlp_dataset.json');
   if (fs.existsSync(datasetPath)) {
     nlpDataset = JSON.parse(fs.readFileSync(datasetPath, 'utf8'));
-    console.log('✅ NLP Dataset loaded for spelling handling.');
   }
 } catch (error) {
-  console.error('❌ Failed to load nlp_dataset.json:', error.message);
+  logger.warn('Failed to load nlp_dataset.json', { error: error.message });
 }
 
-/**
- * Pre-processes the user query to handle common misspellings and keywords.
- * This enables faster local handling and cleaner LLM input.
- * @param {string} query - The raw user query.
- * @returns {string} - The corrected query.
- */
-const preprocessQuery = (query) => {
-  if (!query) return "";
-  let correctedQuery = query.toLowerCase();
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
-  // Simple keyword mapping based on nlp_dataset.json
-  Object.entries(nlpDataset.keywords).forEach(([correctWord, misspellings]) => {
-    misspellings.forEach(misspelling => {
-      // Use regex with word boundaries to avoid partial replacements
-      const regex = new RegExp(`\\b${misspelling}\\b`, 'gi');
+const preprocessQuery = (query) => {
+  if (!query) return '';
+  let correctedQuery = String(query).toLowerCase();
+
+  Object.entries(nlpDataset.keywords || {}).forEach(([correctWord, misspellings]) => {
+    if (!Array.isArray(misspellings)) return;
+    misspellings.forEach((misspelling) => {
+      if (!misspelling) return;
+      const regex = new RegExp(`\\b${escapeRegExp(misspelling)}\\b`, 'gi');
       correctedQuery = correctedQuery.replace(regex, correctWord);
     });
   });
@@ -39,62 +40,52 @@ const preprocessQuery = (query) => {
   return correctedQuery;
 };
 
-// Initialize the Gemini API
 const geminiKey = process.env.GEMINI_API_KEY;
 const genAI = geminiKey ? new GoogleGenerativeAI(geminiKey) : null;
-
-// Centralized model configuration - Using gemini-1.5-flash for faster responses and better tool calling/JSON schema support
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-1.5-flash-latest";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 
 const _getModelCandidates = () => {
   const candidates = [
     process.env.GEMINI_MODEL,
-    "gemini-1.5-flash-latest",
-    "gemini-1.5-flash",
-    "gemini-1.5-pro-latest",
-    "gemini-1.5-pro",
+    'gemini-2.5-flash',
+    'gemini-2.0-flash',
+    'gemini-1.5-flash-latest',
   ].filter(Boolean);
   return [...new Set(candidates)];
 };
 
 const _shouldTryAnotherModel = (error) => {
-  const msg = (error && error.message) ? String(error.message) : "";
-  return msg.includes("404") || msg.includes("not found") || msg.includes("models/");
+  const msg = error && error.message ? String(error.message) : '';
+  return msg.includes('404') || msg.includes('not found') || msg.includes('models/');
 };
 
-/**
- * Converts local file information to a GoogleGenerativeAI.Part object.
- * @param {string} path - The path to the local file.
- * @param {string} mimeType - The MIME type of the file.
- * @returns {object} - The generative part object.
- */
-function fileToGenerativePart(path, mimeType) {
+function withTimeout(promise, ms = AI_TIMEOUT_MS, label = 'AI request') {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)),
+  ]);
+}
+
+function fileToGenerativePart(filePath, mimeType) {
   return {
     inlineData: {
-      data: Buffer.from(fs.readFileSync(path)).toString("base64"),
-      mimeType
+      data: Buffer.from(fs.readFileSync(filePath)).toString('base64'),
+      mimeType,
     },
   };
 }
 
-/**
- * Evaluates the priority of a civil complaint using Google Gemini AI Vision.
- * @param {string} imagePath - The path to the uploaded image.
- * @param {string} category - The detected or provided category.
- * @returns {Promise<{priority: string, reasoning: string}>}
- */
 const evaluatePriorityWithAI = async (imagePath, category) => {
-  // Local fallback logic based on category if AI is unavailable
   const getLocalPriorityFallback = (cat) => {
     switch (cat) {
       case 'Electricity':
       case 'Sewage':
-        return { priority: 'High', reasoning: 'Potentially hazardous category, assigned High priority via local fallback.' };
+        return { priority: 'High', reasoning: 'Potentially hazardous category, assigned High priority.' };
       case 'Road':
-        return { priority: 'Medium', reasoning: 'Infrastructure issue, assigned Medium priority via local fallback.' };
+      case 'Water Supply':
       case 'Garbage':
       default:
-        return { priority: 'Medium', reasoning: 'General maintenance issue, assigned Medium priority via local fallback.' };
+        return { priority: 'Medium', reasoning: 'Assigned Medium priority via local triage rules.' };
     }
   };
 
@@ -103,95 +94,63 @@ const evaluatePriorityWithAI = async (imagePath, category) => {
       return getLocalPriorityFallback(category);
     }
 
-    let prompt = "";
-    let visualPart = null;
-
-    if (imagePath && fs.existsSync(imagePath)) {
-      // Detect mime type based on extension
-      const ext = path.extname(imagePath).toLowerCase();
-      const mimeType = ext === '.png' ? 'image/png' : 'image/jpeg';
-
-      visualPart = fileToGenerativePart(imagePath, mimeType);
-      prompt = `
-        You are an expert civil service dispatcher. Your task is to evaluate the priority of a citizen complaint based on the provided IMAGE.
-        
-        Complaint Category (Detected): ${category}
-        
-        Look at the image carefully and evaluate the priority as either "Low", "Medium", or "High" based on these criteria:
-        - "High": Immediate danger to life, safety, or significant property damage (e.g., live wires, major flooding, gas leaks, huge potholes on main roads, toxic waste).
-        - "Medium": Significant inconvenience or potential for damage if not addressed soon (e.g., standard potholes, street lights out in dark areas, overflowing bins, water leaks).
-        - "Low": Minor inconvenience, cosmetic issues, or non-urgent maintenance (e.g., small litter, graffiti, minor pavement cracks).
-        
-        Return ONLY a JSON object with the following structure:
-        {
-          "priority": "High" | "Medium" | "Low",
-          "reasoning": "A short 1-sentence explanation of why this priority was chosen based on visual evidence in the image."
-        }
-      `;
-    } else {
-      // Fallback if no image is provided (though the user wants image-based)
+    if (!imagePath || !fs.existsSync(imagePath)) {
       return {
         priority: 'Medium',
-        reasoning: 'No image provided for visual evaluation, defaulted to Medium.'
+        reasoning: 'No image provided for visual evaluation, defaulted to Medium.',
       };
     }
 
+    const ext = path.extname(imagePath).toLowerCase();
+    const mimeType = ext === '.png' ? 'image/png' : 'image/jpeg';
+    const visualPart = fileToGenerativePart(imagePath, mimeType);
+    const prompt = `
+      You are an expert civil service dispatcher. Evaluate the severity of a citizen complaint photo.
+      Complaint Category: ${String(category || 'Other Issue').slice(0, 40)}
+      Criteria: "High" (immediate safety/hazard), "Medium" (significant service disruption), "Low" (minor cosmetic issue).
+      Return ONLY JSON: {"priority": "High"|"Medium"|"Low", "reasoning": "1 sentence explanation"}
+    `;
+
     let lastError = null;
-    let text = "";
+    let text = '';
     for (const modelName of _getModelCandidates()) {
       try {
-        const model = genAI.getGenerativeModel({ model: modelName });
-        const result = await model.generateContent([prompt, visualPart]);
-        const response = await result.response;
-        text = response.text();
+        const model = genAI.getGenerativeModel({
+          model: modelName,
+          generationConfig: { maxOutputTokens: 256 },
+        });
+        const result = await withTimeout(
+          model.generateContent([prompt, visualPart]),
+          AI_TIMEOUT_MS,
+          'Gemini priority'
+        );
+        text = (await result.response).text();
         lastError = null;
         break;
       } catch (e) {
         lastError = e;
-        if (_shouldTryAnotherModel(e)) {
-          continue;
-        }
+        if (_shouldTryAnotherModel(e)) continue;
         throw e;
       }
     }
-    if (lastError) {
-      throw lastError;
-    }
+    if (lastError) throw lastError;
 
-    // Improved JSON extraction to handle markdown or conversational text
     const jsonMatch = text.match(/\{[\s\S]*\}/);
-    const jsonStr = jsonMatch ? jsonMatch[0] : text;
-    const evaluation = JSON.parse(jsonStr);
-
-    console.log(`🤖 Gemini AI Vision Priority Evaluation: ${evaluation.priority} (${evaluation.reasoning})`);
+    const evaluation = JSON.parse(jsonMatch ? jsonMatch[0] : text);
+    const priority = ['High', 'Medium', 'Low'].includes(evaluation.priority)
+      ? evaluation.priority
+      : 'Medium';
 
     return {
-      priority: evaluation.priority || 'Medium',
-      reasoning: evaluation.reasoning || 'Standard visual evaluation.'
+      priority,
+      reasoning: String(evaluation.reasoning || 'Standard visual evaluation.').slice(0, 300),
     };
   } catch (error) {
-    const isQuotaExceeded = error.status === 429 || (error.message && error.message.includes('429'));
-
-    if (isQuotaExceeded) {
-      console.warn('⚠️ Gemini AI Quota Exceeded (429). Using local priority fallback.');
-      return getLocalPriorityFallback(category);
-    }
-
-    console.error('❌ Gemini AI Priority Error:', error.message);
-    // Fallback to Medium if AI fails for other reasons
-    return {
-      priority: 'Medium',
-      reasoning: 'AI visual evaluation unavailable, defaulted to Medium.'
-    };
+    logger.warn('Gemini priority evaluation fallback', { error: error.message });
+    return getLocalPriorityFallback(category);
   }
 };
 
-/**
- * Verifies the authenticity and relevance of an image using Gemini AI Vision.
- * This is used to prevent fake, computer-generated, or irrelevant uploads.
- * @param {string} imagePath - The path to the uploaded image.
- * @returns {Promise<{is_authentic: boolean, score: number, relevance: number, reason: string}>}
- */
 const verifyImageAuthenticityWithAI = async (imagePath) => {
   try {
     if (!genAI) {
@@ -201,146 +160,110 @@ const verifyImageAuthenticityWithAI = async (imagePath) => {
         score: 0,
         relevance: 0,
         priority: 'Medium',
-        ai_reasoning: "Gemini API key not configured, relying on local verification.",
-        reason: "Gemini API key not configured, relying on local verification.",
-        api_failed: true
+        ai_reasoning: 'External AI verification unavailable; relying on local verification.',
+        reason: 'External AI verification unavailable; relying on local verification.',
+        api_failed: true,
       };
     }
 
     if (!imagePath || !fs.existsSync(imagePath)) {
-      return { is_authentic: false, score: 0, relevance: 0, reason: "No image provided." };
+      return { is_authentic: false, score: 0, relevance: 0, reason: 'No image provided.' };
     }
 
-    // Detect mime type based on extension
     const ext = path.extname(imagePath).toLowerCase();
     const mimeType = ext === '.png' ? 'image/png' : 'image/jpeg';
-
     const visualPart = fileToGenerativePart(imagePath, mimeType);
     const prompt = `
-      AI auditor for CiviSmart. Analyze this image for civil infrastructure issues (potholes, garbage, sewage leaks, etc.).
-      
+      AI auditor for CiviSmart. Analyze this image for civic infrastructure issues (potholes, garbage, sewage leaks, streetlights, water supply).
       Rules:
-      1. is_screenshot: true if UI elements/borders/phone screen visible.
-      2. is_authentic: false if screenshot/manipulated.
-      3. relevance: 0.0-1.0 (low for pets/people/interiors).
-      4. category: Suggest one of [Road, Electricity, Garbage, Sewage, Water Supply, Other Issue].
-      5. priority: Evaluate priority as "High", "Medium", or "Low" based on the severity of the issue in the image (e.g. huge potholes = High, small litter = Low).
-      6. priority_reasoning: Provide a short 1-sentence explanation of why this priority was chosen.
-
-      JSON output: {"is_authentic":bool, "is_screenshot":bool, "authenticity_score":num, "relevance_score":num, "category":"str", "priority":"str", "priority_reasoning":"str", "reason":str}
+      1. is_screenshot: true if UI borders/phone screen visible.
+      2. is_authentic: false if screenshot/synthetic/manipulated.
+      3. relevance: 0.0-1.0 (low for unrelated indoor scenes, pets, selfies).
+      4. category: one of [Road, Electricity, Garbage, Sewage, Water Supply, Other Issue].
+      5. priority: "High", "Medium", or "Low".
+      6. priority_reasoning: short 1-sentence reason.
+      JSON ONLY: {"is_authentic":bool, "is_screenshot":bool, "authenticity_score":num, "relevance_score":num, "category":"str", "priority":"str", "priority_reasoning":"str", "reason":str}
     `;
 
     let lastError = null;
-    let text = "";
+    let text = '';
     for (const modelName of _getModelCandidates()) {
       try {
-        const model = genAI.getGenerativeModel({ model: modelName });
-        const result = await model.generateContent([prompt, visualPart]);
-        const response = await result.response;
-        text = response.text();
+        const model = genAI.getGenerativeModel({
+          model: modelName,
+          generationConfig: { maxOutputTokens: 384 },
+        });
+        const result = await withTimeout(
+          model.generateContent([prompt, visualPart]),
+          AI_TIMEOUT_MS,
+          'Gemini vision audit'
+        );
+        text = (await result.response).text();
         lastError = null;
         break;
       } catch (e) {
         lastError = e;
-        if (_shouldTryAnotherModel(e)) {
-          continue;
-        }
+        if (_shouldTryAnotherModel(e)) continue;
         throw e;
       }
     }
-    if (lastError) {
-      throw lastError;
-    }
+    if (lastError) throw lastError;
 
-    // Improved JSON extraction
     const jsonMatch = text.match(/\{[\s\S]*\}/);
-    const jsonStr = jsonMatch ? jsonMatch[0] : text;
-    const evaluation = JSON.parse(jsonStr);
-
-    console.log(`🛡️ Gemini AI Image Verification: Authentic=${evaluation.is_authentic}, Screenshot=${evaluation.is_screenshot}, Category=${evaluation.category}, Relevance=${evaluation.relevance_score.toFixed(2)} (${evaluation.reason})`);
+    const evaluation = JSON.parse(jsonMatch ? jsonMatch[0] : text);
+    const priority = ['High', 'Medium', 'Low'].includes(evaluation.priority)
+      ? evaluation.priority
+      : 'Medium';
 
     return {
-      is_authentic: evaluation.is_authentic,
-      is_screenshot: !!evaluation.is_screenshot,
-      score: evaluation.authenticity_score,
-      relevance: evaluation.relevance_score,
+      is_authentic: Boolean(evaluation.is_authentic),
+      is_screenshot: Boolean(evaluation.is_screenshot),
+      score: Number(evaluation.authenticity_score) || 0,
+      relevance: Number(evaluation.relevance_score) || 0,
       category: evaluation.category,
-      reason: evaluation.reason,
-      priority: evaluation.priority || 'Medium',
-      ai_reasoning: evaluation.priority_reasoning || evaluation.reason || 'Standard visual evaluation.'
+      reason: String(evaluation.reason || ''),
+      priority,
+      ai_reasoning: String(
+        evaluation.priority_reasoning || evaluation.reason || 'Standard visual evaluation.'
+      ).slice(0, 300),
     };
   } catch (error) {
-    const isQuotaExceeded = error.status === 429 || (error.message && error.message.includes('429'));
-
-    if (isQuotaExceeded) {
-      console.warn('⚠️ Gemini AI Quota Exceeded (429). Falling back to local verification only.');
-      return {
-        is_authentic: false,
-        is_screenshot: false,
-        score: 0,
-        relevance: 0,
-        priority: 'Medium',
-        ai_reasoning: "Gemini API quota exceeded, relying on local verification.",
-        reason: "Gemini API quota exceeded, relying on local verification.",
-        api_failed: true
-      };
-    }
-
-    console.error('❌ Gemini AI Verification Error:', error.message);
+    logger.warn('Gemini image verification fallback', { error: error.message });
     return {
       is_authentic: false,
       is_screenshot: false,
       score: 0,
       relevance: 0,
       priority: 'Medium',
-      ai_reasoning: "AI verification service unavailable, using cautious fallback.",
-      reason: "AI verification service unavailable, using cautious fallback.",
-      api_failed: true
+      ai_reasoning: 'External AI verification unavailable; relying on local verification.',
+      reason: 'External AI verification unavailable; relying on local verification.',
+      api_failed: true,
     };
   }
 };
 
-/**
- * Enhances handleChatQuery to include context about the user's complaints and schedule.
- */
-const natural = require('natural');
-
-// Pre-load the Local NLP Model
 let chatbotClassifier;
 const modelPath = path.join(__dirname, 'chatbot_model.json');
-
 try {
   if (fs.existsSync(modelPath)) {
     natural.BayesClassifier.load(modelPath, null, (err, classifier) => {
-      if (err) {
-        console.error('❌ Error loading Local NLP Chatbot model:', err);
-      } else {
-        chatbotClassifier = classifier;
-        console.log('🤖 Local NLP Chatbot model loaded successfully.');
-      }
+      if (!err) chatbotClassifier = classifier;
     });
   }
-} catch (error) {
-  console.error('❌ Failed to initialize Local NLP Chatbot:', error.message);
+} catch (_err) {
+  // Ignore preload issue if optional file absent
 }
 
-/**
- * Handles the chatbot query using a COMPLETELY local NLP system.
- * Uses a pre-trained Bayes classifier for intent detection.
- */
-const handleChatQuery = async (query, context = "", userId = null, onChunk = null) => {
+const handleChatQuery = async (query, context = '', verifiedUserId = null, onChunk = null) => {
   const correctedQuery = preprocessQuery(query);
   const lowerQuery = correctedQuery.toLowerCase();
+  let responseText = '';
 
-  console.log(`🚀 Local NLP Processing: "${query}" -> "${correctedQuery}"`);
-
-  let responseText = "";
-
-  // 1. Check for User-Specific Context first (Manual Override)
-  // Only trigger if the query is explicitly about checking status/complaints
-  // and ensure we don't accidentally hijack other intents (like profile update)
   const isStatusCheck =
-    (lowerQuery.includes('status') || lowerQuery.includes('track') || lowerQuery.includes('check') || lowerQuery.includes('recent')) &&
+    (lowerQuery.includes('status') ||
+      lowerQuery.includes('track') ||
+      lowerQuery.includes('check') ||
+      lowerQuery.includes('recent')) &&
     !lowerQuery.includes('profile') &&
     !lowerQuery.includes('account') &&
     !lowerQuery.includes('language') &&
@@ -348,71 +271,67 @@ const handleChatQuery = async (query, context = "", userId = null, onChunk = nul
     !lowerQuery.includes('login') &&
     !lowerQuery.includes('help');
 
-  if (userId && isStatusCheck) {
+  if (verifiedUserId && mongoose.isValidObjectId(verifiedUserId) && isStatusCheck) {
     try {
       const Complaint = require('../models/Complaint');
-      const userComplaints = await Complaint.find({ user: userId }).sort({ createdAt: -1 }).limit(1);
+      const userComplaints = await Complaint.find({ user: verifiedUserId })
+        .sort({ createdAt: -1 })
+        .limit(1);
       if (userComplaints.length > 0) {
         const last = userComplaints[0];
-        responseText = `Your most recent report (#${last.complaintId}) for ${last.category} is currently ${last.status}. You can see full details in 'My Complaints'.`;
+        responseText = `Your most recent report (#${last.complaintId}) for ${last.category} is currently **${last.status}**. Open **My reports** for full timeline and evidence.`;
         if (onChunk) onChunk(responseText);
         return responseText;
       }
     } catch (err) {
-      console.warn('⚠️ Error fetching user context:', err.message);
+      logger.warn('Error fetching verified user context in chat', { error: err.message });
     }
   }
 
-  // 2. Try the New Local BERT/GPT NLP Service via Python Worker
   try {
     const pythonManager = require('./pythonManager');
     const localResponse = await pythonManager.handleNLPQuery(correctedQuery, context);
-    if (localResponse && !localResponse.includes("unavailable") && !localResponse.includes("couldn't process")) {
-      console.log('🤖 Local BERT/GPT response successful.');
-      responseText = localResponse;
-      if (onChunk) onChunk(responseText);
-      return responseText;
+    if (localResponse && !localResponse.includes('unavailable') && !localResponse.includes("couldn't process")) {
+      if (onChunk) onChunk(localResponse);
+      return localResponse;
     }
-  } catch (error) {
-    console.error('❌ Local Python NLP failed, falling back to Naive Bayes:', error.message);
+  } catch (_error) {
+    // Fall back silently to Naive Bayes
   }
 
-  // 3. Fallback to the Trained Naive Bayes Classifier (Natural Library)
   if (chatbotClassifier) {
     const intent = chatbotClassifier.classify(lowerQuery);
-    console.log(`🎯 Detected Intent (Naive Bayes Fallback): ${intent}`);
-
     const intentResponses = {
-      'greetings': "**Hello!** 👋 I'm **CiviBot**, your AI assistant. How can I assist you today? 🤖",
-      'tech_info': "**Technical Info:** ⚙️\nI use **local intent detection** (keyword normalization + a trained Naive Bayes intent model).\n\nFor complaint images, the system can run AI-based checks like:\n- **Authenticity/Relevance** 🛡️\n- **Priority Scoring** 🚨",
-      'report_issue': "**To report a civic issue:** 📝\n1. Click **'Raise Complaint'** / **'Report an Issue'**.\n2. Add address or **mark on map** 📍.\n3. Upload a **real photo** 📸 of the issue.\n4. Click **Submit**.",
-      'track_status': "**Track Status:** 🚦\nYou can track your complaints in the **'My Complaints'** section.\n\nWe update the status in **real-time** as our officers resolve the issue.",
-      'category_road': "**Road Issue?** 🛣️\nUse **'Raise Complaint'** with a clear photo.\n\nOur system identifies road damage locally to alert the **Public Works department**.",
-      'category_garbage': "**Garbage Issue?** 🗑️\nFor garbage accumulation or waste issues, report it via **'Raise Complaint'**.\n\nWe'll notify the **sanitation team** immediately.",
-      'category_sewage': "**Sewage Issue?** 💧\nSewage or drainage problems can be reported through the app.\n\n*Please provide a clear photo so we can assess the urgency.*",
-      'category_electricity': "**Electricity Issue?** ⚡\nDangerous wires or street light outages are **High Priority**.\n\n**Report them immediately** for quick resolution.",
-      'portal_notifications': "**Notifications:** 🔔\nYou can check your latest updates and alerts in the **Notifications panel**.\n\nWe'll notify you here whenever there is a **status change** in your reported complaints.",
-      'portal_features': "**CiviSmart Portal Features:** 🌟\n- **Raise Complaints**: With AI verification 📸\n- **Track Real-time**: Monitor progress ⏱️\n- **Update Profile**: Keep info current 👤\n- **Notifications**: Instant alerts 🔔\n\nYou can access all these from your **personal dashboard**.",
-      'login_register': "**Login/Register:** 🔐\n- **Login**: Uses Aadhar/Username + Password.\n- **Register**: Requires mobile OTP verification.\n\nOnce logged in, you'll be redirected to your **dashboard**.",
-      'map_help': "**Map Help:** 🗺️\n1. Use the **map picker** to mark your complaint location.\n2. Allow **location permission**.\n3. Search an address or **move the pin**.\n4. **Submit**.",
-      'upload_rules': "**Upload Rules:** 📸\n- **Format**: JPG/PNG only.\n- **Content**: Real-world photo of the issue.\n- **Avoid**: Screenshots or unrelated images.",
-      'image_authenticity': "**Image Rejected?** ⚠️\nReasons may include:\n- Looks like a **screenshot**.\n- **Low quality**.\n- **Unrelated** to the issue type.\n\n*Retake a real photo and try again.*",
-      'duplicate_detection': "**Duplicate Detected?** 🔄\nIf your complaint is marked duplicate, it likely matches an existing nearby complaint.\n\nIt is linked to avoid **duplicate tickets**.",
-      'priority_info': "**Priority System:** 🚨\nPriority is assigned as **Low/Medium/High** based on:\n- Issue type\n- Severity signals\n- AI reasoning from complaint content & image.",
-      'resolution_process': "**Resolution Process:** ✅\n1. Officers update status: **Pending** → **In Progress** → **Resolved**.\n2. They upload **resolution evidence** (after-fix photo).\n3. You can review the evidence.",
-      'feedback_help': "**Give Feedback:** ⭐\nAfter a complaint is **Resolved**:\n1. Open the complaint.\n2. Use the **Give Feedback** option.\n3. Add a star rating and comment.",
-      'reraise_issue': "**Issue Not Fixed?** 🔄\n1. Open **My Complaints**.\n2. Find the resolved complaint.\n3. Click **Re-raise Issue**.\n4. Upload a fresh photo and submit.",
-      'admin_analytics': "**Admin Analytics:** 📊\nAdmins can view:\n- **City-wide complaint analytics**.\n- **Filters** & status breakdowns.\n- **Hotspot-style insights** to prioritize work.",
-      'officer_workflow': "**Officer Workflow:** 👮\n1. Manage complaints in **Officer Dashboard**.\n2. Move to **In Progress**.\n3. Mark **Resolved** with resolution evidence.",
-      'language_help': "**Language Help:** 🌐\nUse the **language selector** in the portal to switch between available languages (e.g., **English, Hindi, Kannada**).",
-      'troubleshooting': "**Troubleshooting:** 🛠️\n- **Refresh** the page.\n- Check **Network**.\n- **Log in** again.\n- **Upload error?** Try a smaller JPG/PNG photo.",
-      'security_privacy': "**Security & Privacy:** 🔒\n**CiviSmart** takes your privacy seriously. Your data is **encrypted** and used solely for resolving civic issues.\n\nYou can manage your privacy settings in your **account profile**.",
-      'contact_support': "**Contact Support:** 📞\nNeed help? Contact the support team at `support@civismart.gov` for technical assistance.",
-      'thanks': "**You're very welcome!** 😊\nI'm here to help make our city smarter. Let me know if there's anything else! 🏙️",
-      'out_of_scope': "**I'm here to help with CiviSmart!** 🏙️\nI can answer questions about:\n- 📝 Complaints\n- 🚦 Tracking\n- 🔐 Login\n- 🔔 Notifications\n- 🧠 AI Checks",
-      'emergency_contact': "**Emergency:** 🚨\nFor immediate danger, dial **100** (Police) or **101** (Fire).\n\nCiviSmart is for **non-emergency** issues.",
-      'delete_account': "**Delete Account:** 🗑️\nGo to **Profile** → **Settings** → **Delete Account**.\n\n*Note: This cannot be undone.*",
-      'upload_error': "**Upload Error?** ⚠️\n- Use **JPG/PNG** (<5MB).\n- Check **Network**.\n- **Re-login** if stuck.",
+      greetings: "**Hello.** I'm **CiviBot**, your CiviSmart assistant. Ask me about filing a report, checking status, or department workflows.",
+      tech_info: 'CiviSmart verifies submitted photos for authenticity and relevance, assigns triage priority, and routes reports to the matching municipal department.',
+      report_issue: "**To submit a report:**\n1. Open **New report**.\n2. Enter a street address or drop a pin on the map.\n3. Upload an original photo (**JPG/PNG up to 5 MB**) and submit.",
+      track_status: '**Track status:** Open **My reports** in your portal to follow status updates (**Pending**, **In Progress**, **Resolved**) and resolution evidence.',
+      category_road: '**Road Issue:** Submit a clear street photo under **New report** to route potholes or pavement damage to Road Engineering.',
+      category_garbage: '**Garbage Issue:** Upload a photo of waste buildup under **New report** for Sanitation pickup routing.',
+      category_sewage: '**Sewage Issue:** Report drainage blockages or overflows with a clear photo so crews can be dispatched quickly.',
+      category_electricity: '**Electricity Issue:** Report hazardous wiring or failed streetlights via **New report** so hazards receive High Priority.',
+      portal_notifications: '**Alerts:** Check the **Alerts** tab to review real-time status changes from municipal officers.',
+      portal_features: '**Portal features:** Submit photo+GPS reports, track live status, review officer repair evidence, rate resolved dockets, and manage your profile.',
+      login_register: '**Sign in / Register:**\n- **Citizens** register using a 12-digit Aadhaar number and verified 10-digit mobile OTP.\n- **Forgot password?** Use the **Forgot password** option on the sign-in form.',
+      map_help: '**Map Help:** Search an address or drag the marker directly on the map. You can also click **Use current GPS** when location permission is enabled.',
+      upload_rules: '**Upload Rules:**\n- **Format:** JPG or PNG only (`<= 5 MB`).\n- **Content:** Original outdoor photo of the civic issue (no screenshots).',
+      image_authenticity: '**Image Rejected?** Ensure your upload is a clear, original camera photograph (not a screenshot) of the civic issue.',
+      duplicate_detection: '**Duplicate Detection:** Nearby active reports within 50 meters of the same spot are automatically linked to avoid duplicate tickets.',
+      priority_info: '**Priority Levels:** Issues are triaged as **Low**, **Medium**, or **High** based on severity and safety risk.',
+      resolution_process: '**Resolution Process:** Officers move reports from **Pending** to **In Progress** and attach a completion photograph before marking **Resolved**.',
+      feedback_help: '**Rate Resolution:** Once a report is **Resolved**, open it in **My reports** and click **Rate resolution**.',
+      reraise_issue: '**Re-raise Issue:** If a resolved issue recurs, open the resolved report and select **Re-raise issue** with a fresh photo.',
+      admin_analytics: '**Admin Analytics:** Administrators can track department backlog, resolution rates, and audit logs inside the operations dashboard.',
+      officer_workflow: '**Officer Workflow:** Officers review complaints assigned to their department, start field progress, and upload completion evidence to close tickets.',
+      language_help: '**Language:** Use the language switcher to switch between **English**, **Hindi**, and **Kannada**.',
+      troubleshooting: '**Troubleshooting:** Verify network connectivity, ensure your upload is a valid JPG/PNG under 5 MB, or sign out and sign in again.',
+      security_privacy: '**Privacy & Security:** Aadhaar numbers are hashed with a keyed cryptographic digest (only the last 4 digits are displayed), sessions use protected cookies, and uploaded evidence is restricted to authorized users. View `/privacy` for details.',
+      contact_support: '**Support:** Use your municipal portal **Alerts** and **Help** resources or contact your local municipal ward desk for assistance.',
+      thanks: "You're welcome. Let me know if you need help with anything else in CiviSmart.",
+      out_of_scope: 'I can help with filing civic reports, tracking dockets, uploading photographs, map pins, and managing your CiviSmart account.',
+      emergency_contact: '**Emergency Notice:** CiviSmart handles non-emergency civic maintenance only. For immediate life safety or fire emergencies, dial **112** / **100** / **101** / **108**.',
+      delete_account: '**Delete Account:** Go to your **Profile** tab, choose **Delete account**, and confirm with your password. This permanently removes your account and reports.',
+      upload_error: '**Upload Error:** Check that your file is a JPG or PNG under **5 MB** with a stable internet connection.',
     };
 
     if (intentResponses[intent]) {
@@ -420,9 +339,8 @@ const handleChatQuery = async (query, context = "", userId = null, onChunk = nul
     }
   }
 
-  // 4. Final Fallback
   if (!responseText) {
-    responseText = "**I am here to provide answers specifically related to CiviSmart!** 🏙️\n\nPlease let me know if you have any questions regarding:\n- 📝 **Complaint Registration**\n- 🚦 **Status Tracking**";
+    responseText = 'Ask me about filing a civic complaint, tracking report status, uploading photos, or updating your profile.';
   }
 
   if (onChunk) onChunk(responseText);
@@ -435,5 +353,6 @@ module.exports = {
   verifyImageAuthenticityWithAI,
   genAI,
   fileToGenerativePart,
-  GEMINI_MODEL
+  GEMINI_MODEL,
+  preprocessQuery,
 };

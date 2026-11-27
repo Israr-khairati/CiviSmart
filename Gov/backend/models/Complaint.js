@@ -1,5 +1,26 @@
 const mongoose = require('mongoose');
 
+const feedbackSchema = mongoose.Schema(
+  {
+    rating: {
+      type: Number,
+      min: 1,
+      max: 5,
+      required: true,
+    },
+    comment: {
+      type: String,
+      maxlength: 1000,
+      default: '',
+    },
+    submittedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  { _id: false }
+);
+
 const complaintSchema = mongoose.Schema(
   {
     user: {
@@ -10,6 +31,7 @@ const complaintSchema = mongoose.Schema(
     complaintId: {
       type: String,
       unique: true,
+      required: true,
     },
     category: {
       type: String,
@@ -18,19 +40,25 @@ const complaintSchema = mongoose.Schema(
     },
     description: {
       type: String,
+      maxlength: 2000,
       required: false,
     },
     address: {
       type: String,
+      maxlength: 400,
       required: [true, 'Please add an address'],
     },
     location: {
       latitude: {
         type: Number,
+        min: -90,
+        max: 90,
         required: false,
       },
       longitude: {
         type: Number,
+        min: -180,
+        max: 180,
         required: false,
       },
     },
@@ -90,25 +118,18 @@ const complaintSchema = mongoose.Schema(
       default: 'English',
     },
     feedback: {
-      rating: {
-        type: Number,
-        min: 1,
-        max: 5,
-        default: null
-      },
-      comment: {
-        type: String,
-        default: null
-      },
-      submittedAt: {
-        type: Date,
-        default: null
-      }
+      type: feedbackSchema,
+      default: undefined,
     },
   },
   {
     timestamps: true,
   }
 );
+
+complaintSchema.index({ user: 1, createdAt: -1 });
+complaintSchema.index({ category: 1, status: 1, createdAt: -1 });
+complaintSchema.index({ status: 1, createdAt: -1 });
+complaintSchema.index({ 'location.latitude': 1, 'location.longitude': 1 });
 
 module.exports = mongoose.model('Complaint', complaintSchema);
