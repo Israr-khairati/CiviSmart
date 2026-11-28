@@ -53,3 +53,7 @@ Thumbs.db
 .idea/
 .vscode/
 
+### Temporarily hidden YAML files
+*.yml
+*.yaml
+
