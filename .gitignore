@@ -18,6 +18,9 @@ Gov/backend/uploads/
 ### React build output
 Gov/frontend/build/
 
+### Backups
+backups/
+
 ### Logs
 *.log
 logs/
@@ -52,8 +55,4 @@ __pycache__/
 Thumbs.db
 .idea/
 .vscode/
-
-### Temporarily hidden YAML files
-*.yml
-*.yaml
 

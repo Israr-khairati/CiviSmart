@@ -12,8 +12,8 @@ Describe what changed and why. Reference any related issue number (e.g., `Fixes 
 
 ## Verification Checklist
 
-- [ ] `cd Gov/backend && npm run check && node test.js && npm test` passes locally
-- [ ] `cd Gov/frontend && CI=true npm test -- --watchAll=false && npm run build` passes cleanly
+- [ ] `cd Gov/backend && npm run lint && npm test` passes locally
+- [ ] `cd Gov/frontend && npm run lint && npm test && npm run build` passes cleanly
 - [ ] `python -m py_compile Gov/backend/*.py` passes (if Python files were changed)
 - [ ] Added or updated unit/integration tests covering the change
 - [ ] No hardcoded secrets, API keys, raw credentials, or `.env` files committed

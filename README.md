@@ -22,7 +22,7 @@ CiviSmart is a full-stack civic grievance intake, automated verification, and pu
 
 ## Capabilities & Portals
 
-- **Resident Portal (`/dashboard`)**: Submit civic issues across **Road**, **Electricity**, **Garbage**, **Sewage**, **Water Supply**, and **Other Issue** categories with photo evidence, optional voice transcription, live status alerts, map pinning, re-raise workflows for unresolved repairs, resolution feedback ratings, password updates, and self-service account deletion (`DELETE /api/users/me`).
+- **Resident Portal (`/dashboard`)**: Submit civic issues across **Road**, **Electricity**, **Garbage**, **Sewage**, **Water Supply**, and **Other Issue** categories with photo evidence, optional voice input, live status alerts, map pinning, re-raise workflows for unresolved repairs, resolution feedback ratings, data download, and self-service account deletion (`DELETE /api/users/me`).
 - **Department Officer Portal (`/officer-dashboard`)**: Department-scoped complaint queues, date/status/priority filters, `500m` geospatial hotspot clustering, status transitions (`Pending` -> `In Progress` -> `Resolved` requiring completion photo evidence), and real-time citizen notifications.
 - **Administrator Workspace (`/admin-dashboard`, `/admin-portal`)**: Cross-department analytics, complaint management, officer provisioning with `12`-character CSPRNG temporary passwords, role permission toggles (`canRead`, `canWrite`, `canDelete`), account suspend/activate controls, password resets, and immutable [AuditLog](Gov/backend/models/AuditLog.js) inspection.
 - **Public & Legal Pages**: Accessible landing showcase (`/`), OTP-verified citizen registration/login/reset (`/login`, `/register`), Privacy Policy (`/privacy`), Terms of Service (`/terms`), and custom 404 recovery (`*`).
@@ -31,7 +31,7 @@ CiviSmart is a full-stack civic grievance intake, automated verification, and pu
 
 ## Architecture Overview
 
-- **Frontend (`Gov/frontend/`)**: React 19 SPA with route-level `React.lazy` splitting, `ErrorBoundary`, multilingual localization (`en`, `hi`, `kn`), Leaflet interactive mapping ([MapView.js](Gov/frontend/src/components/MapView.js), [MapPicker.js](Gov/frontend/src/components/MapPicker.js)), and real-time Socket.IO [Chatbot](Gov/frontend/src/components/Chatbot.js).
+- **Frontend (`Gov/frontend/`)**: React 19 SPA (Vite) with route-level `React.lazy` splitting, `ErrorBoundary`, multilingual localization (`en`, `hi`, `kn`), Leaflet interactive mapping ([MapView.jsx](Gov/frontend/src/components/MapView.jsx), [MapPicker.jsx](Gov/frontend/src/components/MapPicker.jsx)), and real-time Socket.IO [Chatbot](Gov/frontend/src/components/Chatbot.jsx).
 - **Backend API (`Gov/backend/`)**: Node 22 + Express 5 + Socket.IO server ([app.js](Gov/backend/app.js), [index.js](Gov/backend/index.js)) with Helmet CSP, strict CORS allowlists, layered rate limiting, `HttpOnly` cookie JWTs + CSRF double-submit verification, HMAC Aadhaar hashing, magic-byte file checks, and MongoDB/Mongoose persistence.
 - **ML/NLP Worker (`Gov/backend/python_worker.py`)**: Persistent Python `3.11` child process handling image authenticity detection ([authenticity_verifier.py](Gov/backend/authenticity_verifier.py)), classification ([hf_classifier.py](Gov/backend/hf_classifier.py), [unified_image_classifier.py](Gov/backend/unified_image_classifier.py)), and local intent classification ([local_nlp_service.py](Gov/backend/local_nlp_service.py)) with Gemini Vision/Transcription support ([aiPriority.js](Gov/backend/utils/aiPriority.js)).
 
@@ -50,7 +50,10 @@ CiviSmart/
 │   ├── ARCHITECTURE.md               # System components, Mongo schemas, and Python IPC
 │   ├── API.md                        # REST API and Socket.IO reference
 │   ├── DEPLOYMENT.md                 # Docker containers, TLS, backups, rotation, and rollback
-│   └── PRIVACY_AND_COMPLIANCE.md     # PII minimization, third-party services, erasure flow
+│   ├── PRIVACY_AND_COMPLIANCE.md     # PII minimization, third-party services, erasure flow
+│   └── INCIDENTS.md                  # What to do when something fails
+├── ops/                              # Backup, restore and database setup
+├── docker-compose.yml                # Production stack
 ├── Gov/
 │   ├── backend/                      # Express 5 API, Mongoose models, Python ML workers & tests
 │   │   ├── .env.example              # Backend environment template
@@ -98,6 +101,12 @@ npm test
 npm run dev
 ```
 
+Create the first administrator once MongoDB is running, then use that account to add officers:
+
+```bash
+npm run create-admin
+```
+
 ### 3. Optional Python ML/NLP Runtime
 
 ```bash
@@ -111,7 +120,7 @@ pip install -r Gov/requirements.txt
 ```bash
 cd Gov/frontend
 npm ci
-CI=true npm test -- --watchAll=false
+npm test
 npm start
 ```
 
@@ -119,7 +128,7 @@ npm start
 
 ## Container Deployment (Docker)
 
-Build and run the containerized MongoDB, Express API (`Gov/backend/Dockerfile`), and Nginx frontend reverse proxy (`Gov/frontend/Dockerfile`) on a shared bridge network. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for container commands, TLS setup, backups, key rotation, and rollback runbooks.
+Copy `.env.example` to `.env`, fill it in, and run `docker compose up -d --build --wait`. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for container commands, TLS setup, backups, key rotation, and rollback runbooks.
 
 ---
 
@@ -128,11 +137,11 @@ Build and run the containerized MongoDB, Express API (`Gov/backend/Dockerfile`),
 Run the full verification suite before every release or pull request:
 
 ```bash
-# Backend syntax checks, configuration smoke check, tests, and runtime dependency audit
-cd Gov/backend && npm run check && node test.js && npm test && npm audit --omit=dev
+# Backend lint, tests and dependency audit
+cd Gov/backend && npm run lint && npm test && npm audit --omit=dev
 
-# Frontend RTL suite and production static build
-cd Gov/frontend && CI=true npm test -- --watchAll=false && npm run build
+# Frontend lint, tests and production build
+cd Gov/frontend && npm run lint && npm test && npm run build
 
 # Python syntax verification
 python -m py_compile Gov/backend/python_worker.py Gov/backend/authenticity_verifier.py Gov/backend/hf_classifier.py Gov/backend/local_nlp_service.py Gov/backend/unified_image_classifier.py
@@ -144,7 +153,7 @@ python -m py_compile Gov/backend/python_worker.py Gov/backend/authenticity_verif
 
 - **Zero secret/PII logging**: [logger.js](Gov/backend/utils/logger.js) redacts passwords, OTPs, tokens, cookies, Aadhaar hashes, and 12-digit numeric patterns.
 - **Tokenized Aadhaar storage**: Stored as keyed HMAC-SHA256 digest (`adharHash`) + `adharLast4` via [crypto.js](Gov/backend/utils/crypto.js); never persisted in plaintext on new accounts.
-- **Session & CSRF protection**: `HttpOnly; SameSite=Lax` JWT cookies paired with `XSRF-TOKEN` / `X-XSRF-TOKEN` double-submit validation, login lockouts, and `tokenVersion` revocation.
+- **Session & CSRF protection**: `HttpOnly; SameSite=Lax` JWT cookies paired with `XSRF-TOKEN` / `X-XSRF-TOKEN` double-submit validation, two-step sign-in for administrators, and `tokenVersion` revocation.
 - **Validated & scoped access**: Single-use OTP proof tokens (`OtpVerification`), magic-byte image/audio upload verification (`5 MB` images / `10 MB` audio), authenticated media serving (`/api/complaints/media/:filename`), Socket.IO JWT handshakes, and strict officer department isolation.
 - **XSS-safe mapping**: Leaflet marker popups render text via `document.createElement` + `.textContent` without raw HTML interpolation.
 
@@ -160,6 +169,7 @@ See [SECURITY.md](SECURITY.md) to report vulnerabilities privately and [docs/PRI
 | [docs/API.md](docs/API.md) | Complete REST API endpoints, rate limits, error contract, Socket.IO events |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Environment reference, Docker containers, TLS, backups, rotation, rollback |
 | [docs/PRIVACY_AND_COMPLIANCE.md](docs/PRIVACY_AND_COMPLIANCE.md) | Personal data inventory, third-party processors, retention & erasure |
+| [docs/INCIDENTS.md](docs/INCIDENTS.md) | Alerts, first steps and who to contact when something fails |
 | [Gov/project_dfd.md](Gov/project_dfd.md) | Level 1 Mermaid Data Flow Diagram |
 | [SECURITY.md](SECURITY.md) | Responsible disclosure policy & security architecture |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Contribution guidelines, conventions & pre-PR checklist |

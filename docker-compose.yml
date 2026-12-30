@@ -1,0 +1,67 @@
+# Production stack: MongoDB, backend and frontend. Copy .env.example to .env and fill it in first.
+# The site is only reachable on this machine; put a TLS proxy (for example Caddy) in front of port 8080.
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD in .env}
+    volumes:
+      - mongo_data:/data/db
+      - ./ops/mongo-init.js:/docker-entrypoint-initdb.d/init.js:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build: ./Gov/backend
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 5005
+      MONGO_URI: mongodb://civismart:${MONGO_APP_PASSWORD}@mongo:27017/civismart
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      AADHAAR_HMAC_SECRET: ${AADHAAR_HMAC_SECRET:?Set AADHAAR_HMAC_SECRET in .env}
+      CORS_ORIGINS: ${SITE_URL:?Set SITE_URL in .env}
+      COOKIE_SECURE: "true"
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-2}
+      ENABLE_PYTHON_WORKER: "false"
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_DAILY_LIMIT: ${GEMINI_DAILY_LIMIT:-1000}
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      NOMINATIM_USER_AGENT: ${NOMINATIM_USER_AGENT:-CiviSmart/1.2}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_PHONE_NUMBER: ${TWILIO_PHONE_NUMBER:-}
+      SMS_DAILY_LIMIT: ${SMS_DAILY_LIMIT:-1000}
+      SMS_DAILY_LIMIT_PER_NUMBER: ${SMS_DAILY_LIMIT_PER_NUMBER:-8}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+    volumes:
+      - uploads_data:/app/uploads
+
+  frontend:
+    build:
+      context: ./Gov/frontend
+      args:
+        REACT_APP_SITE_URL: ${SITE_URL}
+        REACT_APP_OPERATOR_NAME: ${OPERATOR_NAME:-}
+        REACT_APP_GRIEVANCE_OFFICER: ${GRIEVANCE_OFFICER:-}
+        REACT_APP_GRIEVANCE_EMAIL: ${GRIEVANCE_EMAIL:-}
+        REACT_APP_TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:8080:80"
+
+volumes:
+  mongo_data:
+  uploads_data:

@@ -49,21 +49,24 @@ Thank you for contributing to CiviSmart. Please follow these guidelines to keep 
 Run all verification checks locally before opening a pull request:
 
 ```bash
-# 1. Backend syntax check, smoke test, and 18 unit/integration tests
+# 1. Backend lint and tests
 cd Gov/backend
-npm run check
-node test.js
+npm ci
+npm run lint
 npm test
 npm audit --omit=dev
 
 # 2. Frontend RTL tests and production bundle build
 cd ../frontend
-CI=true npm test -- --watchAll=false
+npm run lint
+npm test
 npm run build
 
 # 3. Python syntax compilation (when Python 3.11 is available)
 cd ../..
 python -m py_compile Gov/backend/python_worker.py Gov/backend/authenticity_verifier.py Gov/backend/hf_classifier.py Gov/backend/local_nlp_service.py Gov/backend/unified_image_classifier.py
 ```
+
+These checks do not run automatically, so run them before every push. One test needs a real MongoDB and is skipped without it: set `MONGO_TEST_URI` to a database whose name ends in `test`; **the test erases it**.
 
 Add or update tests in `Gov/backend/tests/` and `Gov/frontend/src/__tests__/` whenever modifying security rules, API behavior, or UI components.

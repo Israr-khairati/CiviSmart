@@ -6,8 +6,8 @@ CiviSmart processes sensitive resident identity hashes, mobile numbers, geolocat
 
 | Version | Supported | Notes |
 | --- | --- | --- |
-| `1.1.x` (`main`) | Yes | Current hardened release |
-| `< 1.1.0` | No | Upgrade to `1.1.0` or later |
+| `1.2.x` | Yes | Current release |
+| `< 1.2.0` | No | Upgrade to `1.2.0` or later |
 
 ## Reporting a Vulnerability
 
@@ -35,8 +35,11 @@ Include as much of the following as possible:
 2. **Session, CSRF & Brute-Force Protection**
    - Browser sessions use `HttpOnly; SameSite=Lax` JWT cookies (`civismart_token`, `1h` expiry) paired with double-submit `XSRF-TOKEN` validation (`X-XSRF-TOKEN`) on state-changing cookie requests.
    - `tokenVersion` is incremented on password reset, password change, `allDevices` sign-out, and account suspension to invalidate active sessions immediately.
-   - Sign-in enforces account lockout (`5` failed attempts -> `15` minutes); OTP verification enforces TTL (`10` minutes), resend cooldown (`45s`), `5` max attempts, and single-use verification tokens (`OtpVerification`).
-   - Express rate limiters restrict global API traffic (`300 / 15m`), auth (`20 / 15m`), OTP (`10 / 15m`), and complaint/voice uploads (`30 / 15m`).
+   - Administrators must use two-step sign-in (TOTP with recovery codes); everyone else can turn it on. Temporary passwords only allow choosing a new one.
+   - Wrong passwords are limited per account and address (`5` in `15` minutes), so strangers cannot lock an account. Codes expire after `10` minutes, allow `5` attempts and work once.
+   - Signing out revokes that session, and live connections close with it.
+   - SMS has daily limits per number and in total, and an optional Turnstile bot check.
+   - Express rate limiters restrict global API traffic (`600 / 15m`), auth (`20 / 15m`), OTP (`10 / 15m`), and complaint/voice uploads (`30 / 15m`).
 3. **Authorization & Isolation**
    - Role checks (`citizen`, `officer`, `admin`) and officer `department` checks (`complaint.category === req.user.department`) are enforced server-side on reads, status updates, deletions, media downloads, and hotspot queries.
    - Socket.IO handshakes verify the session JWT cookie and bind room membership and chatbot complaint lookups strictly to `socket.data.user._id`.
@@ -51,6 +54,6 @@ Include as much of the following as possible:
 
 Before deploying CiviSmart to production, operators must:
 - Set unique, cryptographically random `JWT_SECRET` and `AADHAAR_HMAC_SECRET` values (`>= 32` characters each).
-- Rotate and HTTP-referrer-restrict any third-party API keys (`GEMINI_API_KEY`, `GOOGLE_MAPS_API_KEY`, `REACT_APP_GOOGLE_MAPS_API_KEY`, Twilio credentials).
+- Rotate and HTTP-referrer-restrict any third-party API keys (`GEMINI_API_KEY`, `GOOGLE_MAPS_API_KEY`, Twilio credentials).
 - Terminate TLS (`HTTPS`) in front of Nginx/Express and configure `COOKIE_SECURE=true` and `CORS_ORIGINS=https://<your-domain>`.
 - Restrict network access so MongoDB and the backend API are not exposed directly without firewall/reverse-proxy controls.
