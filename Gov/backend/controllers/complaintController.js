@@ -1,23 +1,25 @@
 const asyncHandler = require('express-async-handler');
 const fs = require('fs');
 const path = require('path');
-const axios = require('axios');
 
 const Complaint = require('../models/Complaint');
 const Counter = require('../models/Counter');
 const AuditLog = require('../models/AuditLog');
 const pythonManager = require('../utils/pythonManager');
+const { reverseGeocode } = require('../utils/geocoder');
+const httpError = require('../utils/httpError');
 const { safeUnlink, UPLOADS_DIR } = require('../middleware/uploadMiddleware');
 const {
-  handleChatQuery,
   verifyImageAuthenticityWithAI,
   genAI,
+  spendGeminiRequest,
   fileToGenerativePart,
   GEMINI_MODEL,
 } = require('../utils/aiPriority');
 const logger = require('../utils/logger');
 
 const VALID_CATEGORIES = ['Road', 'Electricity', 'Garbage', 'Sewage', 'Water Supply', 'Other Issue'];
+const DEPARTMENT_CATEGORIES = VALID_CATEGORIES.filter((c) => c !== 'Other Issue');
 const VALID_STATUSES = ['Pending', 'In Progress', 'Resolved'];
 const VALID_PRIORITIES = ['Low', 'Medium', 'High'];
 
@@ -98,100 +100,74 @@ const generateAIRecommendations = (category, priority, description = '') => {
   return recommendations;
 };
 
-const verifyAllCategories = async (imagePath, categories) => {
-  if (!imagePath || !categories || categories.length === 0) return {};
-  try {
-    const absoluteImagePath = path.isAbsolute(imagePath)
-      ? imagePath
-      : path.join(__dirname, '..', imagePath);
-    return await pythonManager.verifyImage(absoluteImagePath, categories);
-  } catch (error) {
-    logger.warn('Batch image verification failed', { error: error.message });
-    return {};
-  }
-};
-
+/**
+ * Check a photo with whichever verifiers are available: the local ML worker, Gemini, both or neither.
+ * `score` and `relevance` are null when nothing could measure them. That means "not checked",
+ * which is different from "checked and failed".
+ */
 const verifyImageAuthenticity = async (imagePath, reportedCategory) => {
-  if (!imagePath) {
-    return { score: 0, is_authentic: false, relevance: 0, reason: 'No image provided' };
+  const absoluteImagePath = path.isAbsolute(imagePath) ? imagePath : path.join(__dirname, '..', imagePath);
+
+  const analysis = await pythonManager
+    .analyzeImage(absoluteImagePath, DEPARTMENT_CATEGORIES)
+    .catch((err) => {
+      logger.warn('Local image worker unavailable during upload check', { error: err.message });
+      return null;
+    });
+
+  // The worker sends no relevance, or an auth error, when a model is missing or crashed
+  const localScores = Number.isFinite(analysis?.scores?.relevance) ? analysis.scores : null;
+  const localAuth =
+    analysis?.auth && !analysis.auth.error && Number.isFinite(analysis.auth.score) ? analysis.auth : null;
+
+  let maxConfidence = 0;
+  let detectedCategory = null;
+  for (const [cat, score] of Object.entries(localScores || {})) {
+    if (VALID_CATEGORIES.includes(cat) && score > maxConfidence) {
+      maxConfidence = score;
+      detectedCategory = cat;
+    }
   }
 
-  try {
-    const absoluteImagePath = path.isAbsolute(imagePath)
-      ? imagePath
-      : path.join(__dirname, '..', imagePath);
-    const categoriesToCheck = ['Road', 'Garbage', 'Sewage', 'Electricity', 'Water Supply'];
-
-    // Fail closed if local ML worker errors instead of treating failed analysis as authentic
-    const analysis = await pythonManager
-      .analyzeImage(absoluteImagePath, categoriesToCheck)
-      .catch((err) => {
-        logger.warn('Local image worker unavailable during upload check', { error: err.message });
-        return { scores: { relevance: 0 }, auth: { is_authentic: false, score: 0 } };
-      });
-
-    const localScores = analysis.scores || {};
-    const localAuthResult = analysis.auth || { is_authentic: false, score: 0 };
-    const localRelevance = localScores.relevance || 0;
-    const kerasConfidence =
-      reportedCategory && localScores[reportedCategory] ? localScores[reportedCategory] : 0;
-
-    let maxConfidence = 0;
-    let detectedCategory = null;
-    for (const [cat, score] of Object.entries(localScores)) {
-      if (VALID_CATEGORIES.includes(cat) && score > maxConfidence) {
-        maxConfidence = score;
-        detectedCategory = cat;
-      }
-    }
-
-    const isConfident = kerasConfidence > 0.85 || maxConfidence > 0.85;
-    const isLocalAuthentic = Boolean(localAuthResult.is_authentic) && localAuthResult.score > 0.6;
-    const isRelevant = localRelevance > 0.75;
-
-    if (isConfident && isLocalAuthentic && isRelevant) {
-      return {
-        score: localAuthResult.score,
-        is_authentic: true,
-        is_screenshot: false,
-        relevance: localRelevance,
-        category: detectedCategory || reportedCategory,
-        reason: 'Verified by local high-confidence model',
-        keras_confidence: maxConfidence,
-        localScores,
-        speed: 'fast',
-      };
-    }
-
-    const aiResult = await verifyImageAuthenticityWithAI(absoluteImagePath);
-    let finalRelevance = Math.max(aiResult.relevance || 0, localRelevance);
-    let finalScore = (aiResult.score || 0) * 0.6 + (localAuthResult.score || 0) * 0.4;
-    let isAuthentic =
-      Boolean(aiResult.is_authentic || localAuthResult.is_authentic) && finalRelevance > 0.7;
-
-    if (aiResult.api_failed) {
-      finalRelevance = localRelevance;
-      finalScore = localAuthResult.score || 0;
-      isAuthentic = Boolean(localAuthResult.is_authentic) && finalRelevance > 0.7;
-    }
-
+  if (
+    localScores &&
+    localAuth?.is_authentic &&
+    localAuth.score > 0.6 &&
+    localScores.relevance > 0.75 &&
+    maxConfidence > 0.85
+  ) {
     return {
-      score: finalScore,
-      is_authentic: isAuthentic,
-      is_screenshot: Boolean(aiResult.is_screenshot),
-      relevance: finalRelevance,
-      category: aiResult.category || detectedCategory || reportedCategory,
-      reason: aiResult.reason,
-      keras_confidence: kerasConfidence,
+      score: localAuth.score,
+      is_authentic: true,
+      is_screenshot: false,
+      relevance: localScores.relevance,
+      category: detectedCategory || reportedCategory,
       localScores,
-      speed: 'full',
-      priority: aiResult.priority,
-      ai_reasoning: aiResult.ai_reasoning,
     };
-  } catch (error) {
-    logger.error('Two-stage verification error', { error: error.message });
-    return { score: 0, is_authentic: false, relevance: 0, reason: 'Verification failed' };
   }
+
+  const aiResult = await verifyImageAuthenticityWithAI(absoluteImagePath);
+  const ai = aiResult.api_failed ? null : aiResult;
+
+  const relevances = [ai?.relevance, localScores?.relevance].filter(Number.isFinite);
+  const relevance = relevances.length > 0 ? Math.max(...relevances) : null;
+
+  let score = null;
+  if (ai && localAuth) score = ai.score * 0.6 + localAuth.score * 0.4;
+  else if (ai) score = ai.score;
+  else if (localAuth) score = localAuth.score;
+
+  return {
+    score,
+    is_authentic:
+      Boolean(ai?.is_authentic || localAuth?.is_authentic) && (relevance === null || relevance > 0.7),
+    is_screenshot: Boolean(ai?.is_screenshot),
+    relevance,
+    category: ai?.category || detectedCategory,
+    localScores,
+    priority: ai?.priority,
+    ai_reasoning: ai?.ai_reasoning,
+  };
 };
 
 // @desc    Voice to complaint transcription using Gemini
@@ -204,13 +180,8 @@ const transcribeVoice = asyncHandler(async (req, res) => {
   }
 
   try {
-    if (!genAI) {
-      return res.status(200).json({
-        transcription: 'Voice transcription unavailable right now.',
-        category: 'Other Issue',
-        summary: 'Please type your description manually.',
-      });
-    }
+    if (!genAI) throw new Error('Gemini is not configured');
+    await spendGeminiRequest();
 
     const model = genAI.getGenerativeModel({
       model: GEMINI_MODEL,
@@ -242,15 +213,19 @@ const transcribeVoice = asyncHandler(async (req, res) => {
     });
   } catch (error) {
     logger.warn('Voice transcription fallback', { requestId: req.requestId, error: error.message });
-    return res.status(200).json({
-      transcription: 'Voice transcription unavailable right now.',
-      category: 'Other Issue',
-      summary: 'Please type your description manually.',
-    });
+    throw httpError(503, 'Voice input is unavailable right now. Please type your description.', 'VOICE_UNAVAILABLE');
   } finally {
     await safeUnlink(req.file?.path);
   }
 });
+
+/** Number of complaints per status, ignoring any filters and paging the client uses. */
+async function countByStatus(scope) {
+  const rows = await Complaint.aggregate([{ $match: scope }, { $group: { _id: '$status', count: { $sum: 1 } } }]);
+  const counts = Object.fromEntries(VALID_STATUSES.map((status) => [status, 0]));
+  for (const row of rows) counts[row._id] = row.count;
+  return { ...counts, total: rows.reduce((sum, row) => sum + row.count, 0) };
+}
 
 // @desc    Get authenticated citizen's complaints (with optional pagination)
 // @route   GET /api/complaints
@@ -270,9 +245,11 @@ const getComplaints = asyncHandler(async (req, res) => {
     .limit(limit);
 
   if (req.query.paginated === 'true') {
-    const total = await Complaint.countDocuments({ user: req.user._id });
+    const counts = await countByStatus({ user: req.user._id });
+    const total = counts.total;
     return res.json({
       items: complaints,
+      counts,
       total,
       page,
       totalPages: Math.max(1, Math.ceil(total / limit)),
@@ -288,6 +265,16 @@ const getComplaints = asyncHandler(async (req, res) => {
 const createComplaint = asyncHandler(async (req, res) => {
   try {
     let { description, reRaisedFrom } = req.body || {};
+    const submissionId = req.body?.submissionId || undefined;
+    if (submissionId && !/^[A-Za-z0-9-]{16,64}$/.test(submissionId)) throw httpError(400, 'Invalid submission ID');
+    if (submissionId) {
+      const existing = await Complaint.findOne({ user: req.user._id, submissionId });
+      if (existing) {
+        await safeUnlink(req.file?.path);
+        return res.status(200).json(existing);
+      }
+    }
+
     let address = req.body?.address ? String(req.body.address).trim() : '';
     let category = req.body?.category ? String(req.body.category).trim() : '';
 
@@ -342,48 +329,22 @@ const createComplaint = asyncHandler(async (req, res) => {
       category = 'Other Issue';
     }
 
+    // Officers only see their own department, so a report nothing can classify would reach nobody
+    if (!category && !req.file) {
+      res.status(400);
+      throw new Error('Please choose the type of issue');
+    }
+
     // Reverse geocode only when valid numeric coords are present and address is generic
     if (
       latitude !== null &&
       longitude !== null &&
       (!address || address.startsWith('Map Location') || address.includes('('))
     ) {
-      const fetchNominatimAddress = async (lat, lng) => {
-        try {
-          const response = await axios.get('https://nominatim.openstreetmap.org/reverse', {
-            params: { format: 'json', lat, lon: lng, zoom: 18, addressdetails: 1 },
-            headers: { 'User-Agent': 'CiviSmart-Gov/1.0' },
-            timeout: 3500,
-          });
-          if (response.data && response.data.display_name) {
-            return response.data.display_name;
-          }
-        } catch (err) {
-          logger.warn('Nominatim reverse geocode fallback failed', { error: err.message });
-        }
-        return null;
-      };
-
       try {
-        const apiKey = process.env.GOOGLE_MAPS_API_KEY;
-        if (apiKey) {
-          const googleResponse = await axios.get('https://maps.googleapis.com/maps/api/geocode/json', {
-            params: { latlng: `${latitude},${longitude}`, key: apiKey },
-            timeout: 3500,
-          });
-          if (googleResponse.data.status === 'OK' && googleResponse.data.results[0]) {
-            address = googleResponse.data.results[0].formatted_address;
-          } else {
-            const fallback = await fetchNominatimAddress(latitude, longitude);
-            if (fallback) address = fallback;
-          }
-        } else {
-          const fallback = await fetchNominatimAddress(latitude, longitude);
-          if (fallback) address = fallback;
-        }
+        address = (await reverseGeocode(latitude, longitude)) || address;
       } catch (err) {
-        const fallback = await fetchNominatimAddress(latitude, longitude);
-        if (fallback) address = fallback;
+        logger.warn('Address lookup failed', { requestId: req.requestId, error: err.message });
       }
     }
 
@@ -414,15 +375,16 @@ const createComplaint = asyncHandler(async (req, res) => {
       }
     }
 
+    // A department the resident picked is kept; the image checks only fill in a missing or "Other" type
+    const categoryChosen = DEPARTMENT_CATEGORIES.includes(category);
     if (!category) category = 'Other Issue';
     const detectedLanguage = 'English';
     let priority = 'Medium';
+    let prioritySource = 'default';
     let aiReasoning = 'Default priority assigned.';
     let isVerified = true;
     let isAuthentic = false;
     let authenticityScore = 0;
-
-    const categoriesNeedingVerification = ['Road', 'Garbage', 'Sewage', 'Electricity', 'Water Supply'];
 
     if (req.file) {
       const originalName = (req.file.originalname || '').toLowerCase();
@@ -433,12 +395,13 @@ const createComplaint = asyncHandler(async (req, res) => {
 
       const authResult = await verifyImageAuthenticity(req.file.path, category);
       isAuthentic = Boolean(authResult.is_authentic);
-      authenticityScore = Number(authResult.score) || 0;
-      const relevance = Number(authResult.relevance) || 0;
+      authenticityScore = authResult.score ?? 0;
+      const { relevance, localScores } = authResult;
       const aiSuggestedCategory = authResult.category;
 
       if (authResult.priority && VALID_PRIORITIES.includes(authResult.priority)) {
         priority = authResult.priority;
+        prioritySource = 'ai';
         aiReasoning = authResult.ai_reasoning || aiReasoning;
       }
 
@@ -452,31 +415,34 @@ const createComplaint = asyncHandler(async (req, res) => {
       const matchedCategory = aiCategoryKey
         ? VALID_CATEGORIES.find((c) => c.toLowerCase() === aiCategoryKey)
         : null;
-      if (matchedCategory) {
+      if (matchedCategory && !categoryChosen) {
         category = matchedCategory;
       }
 
-      const scores =
-        authResult.localScores || (await verifyAllCategories(req.file.path, categoriesNeedingVerification));
-
-      if (relevance < 0.75) {
+      if (relevance !== null && relevance < 0.75) {
         res.status(400);
         throw new Error('Uploaded image does not appear relevant to a civic infrastructure issue.');
       }
 
-      if (!isAuthentic || authenticityScore < 0.65) {
+      if (authResult.score !== null && (!isAuthentic || authenticityScore < 0.65)) {
         res.status(400);
         throw new Error('Uploaded image failed authenticity checks. Please upload an original field photograph.');
       }
 
+      // Accept a photo that could not be fully checked, but mark it for an officer to confirm
+      if (relevance === null || authResult.score === null) {
+        isVerified = false;
+        logger.warn('Photo accepted without full automatic verification', { requestId: req.requestId });
+      }
+
       let highestScore = 0;
-      if (categoriesNeedingVerification.includes(category)) {
+      if (localScores && DEPARTMENT_CATEGORIES.includes(category)) {
         let bestCategory = category;
         highestScore = -1;
 
-        for (const cat of categoriesNeedingVerification) {
+        for (const cat of DEPARTMENT_CATEGORIES) {
           const penaltyFactor = relevance < 0.8 ? Math.pow(relevance, 2) : relevance;
-          const adjusted = (scores[cat] || 0) * penaltyFactor;
+          const adjusted = (localScores[cat] || 0) * penaltyFactor;
           if (adjusted > highestScore) {
             highestScore = adjusted;
             bestCategory = cat;
@@ -484,7 +450,8 @@ const createComplaint = asyncHandler(async (req, res) => {
         }
 
         if (bestCategory !== category && highestScore > 0.7) {
-          category = bestCategory;
+          if (categoryChosen) isVerified = false;
+          else category = bestCategory;
         } else {
           const threshold = category === 'Road' ? 0.6 : 0.7;
           if (relevance < 0.8 || highestScore < threshold) {
@@ -493,13 +460,14 @@ const createComplaint = asyncHandler(async (req, res) => {
         }
       }
 
-      if (!isVerified && (!isAuthentic || relevance < 0.8)) {
+      if (!isVerified && authResult.score !== null && relevance !== null && relevance < 0.8) {
         res.status(400);
         throw new Error('Image validation failed. Please upload a clear original photo of the issue.');
       }
 
       if (highestScore > 0.98 && isAuthentic && priority === 'Medium') {
         priority = 'High';
+        prioritySource = 'ai';
         aiReasoning = 'High confidence from image analysis.';
       }
     }
@@ -519,6 +487,8 @@ const createComplaint = asyncHandler(async (req, res) => {
         longitude,
       },
       priority,
+      prioritySource,
+      submissionId,
       status: 'Pending',
       image: req.file ? `/api/complaints/media/${path.basename(req.file.path)}` : null,
       isVerified,
@@ -535,6 +505,11 @@ const createComplaint = asyncHandler(async (req, res) => {
   } catch (err) {
     if (req.file?.path) {
       await safeUnlink(req.file.path);
+    }
+    // The same form arrived twice at the same moment: answer with the report that was saved
+    if (err.code === 11000 && err.keyPattern?.submissionId) {
+      const existing = await Complaint.findOne({ user: req.user._id, submissionId: req.body.submissionId });
+      if (existing) return res.status(200).json(existing);
     }
     throw err;
   }
@@ -590,7 +565,7 @@ const getAllComplaints = asyncHandler(async (req, res) => {
         res.status(400);
         throw new Error('Invalid endDate parameter');
       }
-      end.setHours(23, 59, 59, 999);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(endDate)) end.setUTCHours(23, 59, 59, 999);
       query.createdAt.$lte = end;
     }
   }
@@ -623,9 +598,11 @@ const getAllComplaints = asyncHandler(async (req, res) => {
     .populate('user', 'name citizenId mobileNumber');
 
   if (req.query.paginated === 'true') {
-    const total = await Complaint.countDocuments(query);
+    const scope = req.user.userType === 'officer' ? { category: req.user.department } : {};
+    const [total, counts] = await Promise.all([Complaint.countDocuments(query), countByStatus(scope)]);
     return res.status(200).json({
       items: complaints,
+      counts,
       total,
       page,
       totalPages: Math.max(1, Math.ceil(total / limit)),
@@ -690,7 +667,10 @@ const updateComplaintStatus = asyncHandler(async (req, res) => {
   }
 
   if (status) complaint.status = status;
-  if (priority) complaint.priority = priority;
+  if (priority) {
+    complaint.priority = priority;
+    complaint.prioritySource = 'staff';
+  }
 
   const updatedComplaint = await complaint.save();
 
@@ -718,6 +698,43 @@ const updateComplaintStatus = asyncHandler(async (req, res) => {
   }
 
   res.json(updatedComplaint);
+});
+
+// @desc    Move a complaint to another department
+// @route   PUT /api/complaints/:id/category
+// @access  Private/Admin
+const updateComplaintCategory = asyncHandler(async (req, res) => {
+  const category = req.body?.category;
+  if (!VALID_CATEGORIES.includes(category)) {
+    res.status(400);
+    throw new Error('Invalid complaint category');
+  }
+
+  const complaint = await Complaint.findById(req.params.id);
+  if (!complaint) {
+    res.status(404);
+    throw new Error('Complaint not found');
+  }
+
+  const previousCategory = complaint.category;
+  if (previousCategory !== category) {
+    complaint.category = category;
+    complaint.aiRecommendations = generateAIRecommendations(category, complaint.priority, complaint.description);
+    await complaint.save();
+
+    await AuditLog.record({
+      actorId: req.user._id,
+      actorRole: req.user.userType,
+      action: 'COMPLAINT_REASSIGNED',
+      targetType: 'Complaint',
+      targetId: complaint._id.toString(),
+      details: { complaintId: complaint.complaintId, from: previousCategory, to: category },
+      ipAddress: req.ip || null,
+      requestId: req.requestId || null,
+    });
+  }
+
+  res.json(complaint);
 });
 
 // @desc    Delete complaint (strict officer department check & media cleanup)
@@ -809,6 +826,26 @@ const submitFeedback = asyncHandler(async (req, res) => {
 
   const updatedComplaint = await complaint.save();
   res.status(200).json(updatedComplaint);
+});
+
+// @desc    Get the map position of every complaint the officer or admin may see
+// @route   GET /api/complaints/admin/map
+// @access  Private/Officer or Admin
+const getComplaintMap = asyncHandler(async (req, res) => {
+  const query = { 'location.latitude': { $ne: null }, 'location.longitude': { $ne: null } };
+  if (req.user.userType === 'officer') {
+    if (!req.user.permissions?.canRead) throw httpError(403, 'IAM Permission Denied');
+    if (!req.user.department || req.user.department === 'None') {
+      throw httpError(403, 'Officer has no assigned department');
+    }
+    query.category = req.user.department;
+  }
+  res.json(
+    await Complaint.find(query)
+      .sort({ createdAt: -1 })
+      .limit(2000)
+      .select('complaintId category status priority address location')
+  );
 });
 
 // @desc    Get bounded clusters of complaints for hotspot analysis
@@ -933,8 +970,10 @@ module.exports = {
   getPublicComplaints,
   getAllComplaints,
   updateComplaintStatus,
+  updateComplaintCategory,
   deleteComplaint,
   getComplaintHotspots,
+  getComplaintMap,
   submitFeedback,
   transcribeVoice,
   getComplaintMedia,

@@ -2,18 +2,20 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
-const rateLimit = require('express-rate-limit');
+const { rateLimit } = require('express-rate-limit');
 const mongoose = require('mongoose');
 const multer = require('multer');
 
-const { getAllowedOrigins, isProduction } = require('./config/env');
+const { getAllowedOrigins, getTrustProxyHops, isProduction } = require('./config/env');
 const { requestContextAndSanitize } = require('./middleware/sanitizeMiddleware');
 const pythonManager = require('./utils/pythonManager');
+const { sendAlert } = require('./utils/alerts');
+const { protect, admin } = require('./middleware/authMiddleware');
 const logger = require('./utils/logger');
 
 const app = express();
 
-app.set('trust proxy', 1);
+app.set('trust proxy', getTrustProxyHops());
 
 // Security headers & CSP
 app.use(
@@ -21,36 +23,8 @@ app.use(
     crossOriginResourcePolicy: { policy: 'cross-origin' },
     contentSecurityPolicy: {
       directives: {
-        defaultSrc: ["'self'"],
-        scriptSrc: [
-          "'self'",
-          'https://unpkg.com',
-          'https://maps.googleapis.com',
-        ],
-        styleSrc: [
-          "'self'",
-          "'unsafe-inline'",
-          'https://unpkg.com',
-          'https://fonts.googleapis.com',
-        ],
-        fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
-        imgSrc: [
-          "'self'",
-          'data:',
-          'blob:',
-          'https://*.tile.openstreetmap.org',
-          'https://*.basemaps.cartocdn.com',
-          'https://maps.gstatic.com',
-          'https://maps.googleapis.com',
-          'https://unpkg.com',
-        ],
-        connectSrc: [
-          "'self'",
-          'ws:',
-          'wss:',
-          'https://nominatim.openstreetmap.org',
-          'https://maps.googleapis.com',
-        ],
+        // This server only sends JSON and photos; Nginx sets the policy for the pages
+        defaultSrc: ["'none'"],
         objectSrc: ["'none'"],
         frameAncestors: ["'none'"],
       },
@@ -87,7 +61,7 @@ app.use(requestContextAndSanitize);
 // Global API baseline rate limiter
 const globalApiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 300,
+  max: 600,
   standardHeaders: true,
   legacyHeaders: false,
   skip: (req) => req.path === '/health' || process.env.NODE_ENV === 'test',
@@ -110,19 +84,38 @@ app.get('/api/test', (_req, res) => {
 
 app.get('/health', (_req, res) => {
   const dbReady = mongoose.connection.readyState === 1;
-  const workerHealth = pythonManager.getHealth();
-  const payload = {
-    status: dbReady ? 'ok' : 'degraded',
-    database: dbReady ? 'connected' : 'disconnected',
-    worker: workerHealth,
-    uptimeSeconds: Math.round(process.uptime()),
-  };
-  res.status(dbReady ? 200 : 503).json(payload);
+  res.status(dbReady ? 200 : 503).json({ status: dbReady ? 'ok' : 'degraded' });
 });
+
+app.get('/api/admin/system', protect, admin, (_req, res) => {
+  res.json({
+    database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+    worker: pythonManager.getHealth(),
+    uptimeSeconds: Math.round(process.uptime()),
+  });
+});
+
+// Failures in visitors' browsers. Limited, because anyone can send them.
+app.post(
+  '/api/client-errors',
+  rateLimit({ windowMs: 60 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false }),
+  (req, res) => {
+    const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : undefined);
+    logger.error('Browser error', {
+      requestId: req.requestId,
+      message: text(req.body?.message, 300),
+      stack: text(req.body?.stack, 1500),
+      path: text(req.body?.path, 100),
+    });
+    sendAlert('browser', `a page failed in a visitor's browser. Request ID ${req.requestId}.`);
+    res.status(204).end();
+  }
+);
 
 app.use('/api/users', require('./routes/userRoutes'));
 app.use('/api/complaints', require('./routes/complaintRoutes'));
 app.use('/api/admin', require('./routes/adminRoutes'));
+app.use('/api/geocode', require('./routes/geocodeRoutes'));
 
 app.use((req, res, next) => {
   res.status(404);
@@ -130,7 +123,7 @@ app.use((req, res, next) => {
 });
 
 app.use((err, req, res, _next) => {
-  let statusCode = res.statusCode && res.statusCode !== 200 ? res.statusCode : 500;
+  let statusCode = err.status || (res.statusCode >= 400 ? res.statusCode : 500);
   let message = err.message || 'Server error';
 
   if (err instanceof multer.MulterError) {
@@ -158,13 +151,15 @@ app.use((err, req, res, _next) => {
       statusCode,
       error: err,
     });
-    if (isProduction()) {
+    sendAlert(`error:${req.method}:${req.baseUrl}`, `a request failed (${statusCode}). Request ID ${req.requestId}.`);
+    if (isProduction() && !err.clientCode) {
       message = 'Internal server error';
     }
   }
 
   res.status(statusCode).json({
     message,
+    ...(err.clientCode ? { code: err.clientCode } : {}),
     requestId: req.requestId,
     ...(process.env.NODE_ENV === 'development' && err.stack ? { stack: err.stack } : {}),
   });

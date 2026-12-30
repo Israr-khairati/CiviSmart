@@ -1,13 +1,15 @@
 {
   "name": "backend",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "CiviSmart Municipal Issue Reporting & Dispatch API",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
     "dev": "nodemon index.js",
     "test": "node --test tests/*.test.js",
-    "check": "node -e \"console.log('Syntax check OK')\" && node --check index.js && node --check app.js"
+    "create-admin": "node scripts/create-admin.js",
+    "migrate": "node scripts/migrate.js",
+    "lint": "eslint ."
   },
   "keywords": [
     "civismart",
@@ -33,11 +35,17 @@
     "mongoose": "^9.1.1",
     "multer": "^2.0.2",
     "natural": "^8.1.0",
+    "qrcode": "^1.5.4",
+    "sharp": "^0.35.6",
     "socket.io": "^4.8.3",
     "twilio": "^5.11.1"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "globals": "^17.15.1",
     "nodemon": "^3.1.11",
+    "socket.io-client": "^4.8.4",
     "supertest": "^7.1.0"
   }
 }

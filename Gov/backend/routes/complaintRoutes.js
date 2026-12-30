@@ -1,5 +1,5 @@
 const express = require('express');
-const rateLimit = require('express-rate-limit');
+const { rateLimit } = require('express-rate-limit');
 const router = express.Router();
 const {
   getComplaints,
@@ -7,13 +7,15 @@ const {
   getPublicComplaints,
   getAllComplaints,
   updateComplaintStatus,
+  updateComplaintCategory,
   deleteComplaint,
   getComplaintHotspots,
+  getComplaintMap,
   submitFeedback,
   transcribeVoice,
   getComplaintMedia,
 } = require('../controllers/complaintController');
-const { protect, officer } = require('../middleware/authMiddleware');
+const { protect, officer, admin } = require('../middleware/authMiddleware');
 const {
   uploadImage,
   uploadAudio,
@@ -36,6 +38,7 @@ router
 
 router.route('/public').get(protect, getPublicComplaints);
 router.route('/media/:filename').get(protect, getComplaintMedia);
+router.route('/admin/map').get(protect, officer, getComplaintMap);
 router.route('/admin/all').get(protect, officer, getAllComplaints);
 router
   .route('/voice-transcribe')
@@ -44,6 +47,7 @@ router.route('/hotspots').get(protect, officer, getComplaintHotspots);
 router
   .route('/:id/status')
   .put(protect, officer, uploadImage.single('resolvedImage'), validateUploadedImage, updateComplaintStatus);
+router.route('/:id/category').put(protect, admin, updateComplaintCategory);
 router.route('/:id/feedback').post(protect, submitFeedback);
 router.route('/:id').delete(protect, officer, deleteComplaint);
 

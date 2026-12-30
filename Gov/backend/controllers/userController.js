@@ -6,6 +6,9 @@ const Counter = require('../models/Counter');
 const OtpVerification = require('../models/OtpVerification');
 const Complaint = require('../models/Complaint');
 const AuditLog = require('../models/AuditLog');
+const Quota = require('../models/Quota');
+const RevokedSession = require('../models/RevokedSession');
+const QRCode = require('qrcode');
 const {
   normalizeAadhaar,
   normalizeMobile,
@@ -21,15 +24,29 @@ const {
   signUserToken,
   setAuthCookies,
   clearAuthCookies,
+  extractTokenFromRequest,
+  verifySession,
 } = require('../middleware/authMiddleware');
 const { safeUnlink, UPLOADS_DIR } = require('../middleware/uploadMiddleware');
+const { generateTotpSecret, matchTotp, encryptSecret, decryptSecret } = require('../utils/totp');
+const { disconnectUser, disconnectSession } = require('../utils/realtime');
+const { requireHuman } = require('../utils/captcha');
+const { sendAlert } = require('../utils/alerts');
+const httpError = require('../utils/httpError');
 const path = require('path');
 const logger = require('../utils/logger');
 
 const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_COOLDOWN_MS = 45 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_FAILURES = 5;
-const LOGIN_LOCK_MS = 15 * 60 * 1000;
+const LOGIN_MAX_DAILY_FAILURES = 100;
+const KNOWN_ADDRESS_MS = 30 * DAY_MS;
+const MFA_MAX_ATTEMPTS = 6;
+// Compared against when the account does not exist, so both cases take the same time
+const UNKNOWN_USER_HASH = bcrypt.hashSync(generateOpaqueToken(16), 12);
 
 function getTwilioClient() {
   const sid = process.env.TWILIO_ACCOUNT_SID;
@@ -57,6 +74,7 @@ function serializeUser(user) {
     department: user.department || 'None',
     permissions: user.permissions || { canRead: true, canWrite: true, canDelete: false },
     mustChangePassword: Boolean(user.mustChangePassword),
+    mfaEnabled: Boolean(user.mfaEnabled),
   };
 }
 
@@ -112,59 +130,81 @@ const sendOtp = asyncHandler(async (req, res) => {
     throw new Error('Mobile Number must be exactly 10 digits');
   }
 
-  const existingRecord = await OtpVerification.findOne({ mobileNumber, purpose });
-  if (existingRecord && existingRecord.lastSentAt) {
-    const elapsed = Date.now() - existingRecord.lastSentAt.getTime();
-    if (elapsed < OTP_COOLDOWN_MS) {
-      res.status(429);
-      throw new Error('Please wait before requesting another verification code');
-    }
-  }
+  await requireHuman(req);
+  const isReset = purpose === 'reset_password';
+  const resetReply = { message: 'If this mobile number is registered, a verification code has been sent.' };
 
-  // For password resets, avoid leaking whether the mobile number is registered
-  if (purpose === 'reset_password') {
-    const userExists = await User.exists({ mobileNumber });
-    if (!userExists) {
-      res.status(200).json({ message: 'If this mobile number is registered, a verification code has been sent.' });
-      return;
-    }
+  // Every reply to a password reset is the same, so it never reveals which numbers are registered
+  if (isReset && !(await User.exists({ mobileNumber }))) {
+    return res.status(200).json(resetReply);
   }
-
-  const otp = generateNumericOtp();
-  const otpHash = sha256Hex(otp);
-  const expiresAt = new Date(Date.now() + OTP_TTL_MS);
 
   try {
-    const client = getTwilioClient();
-    await client.messages.create({
+    await reserveSms(mobileNumber);
+    const otp = await storeOtp(mobileNumber, purpose);
+    const delivery = deliverOtp(mobileNumber, purpose, otp, req.requestId);
+    if (!isReset) await delivery;
+    else delivery.catch(() => {});
+  } catch (err) {
+    if (!isReset || !err.status) throw err;
+  }
+
+  return res.status(200).json(isReset ? resetReply : { message: 'Verification code sent successfully' });
+});
+
+/** Stop automated requests from running up the SMS bill or flooding one phone. */
+async function reserveSms(mobileNumber) {
+  const perNumber = parseInt(process.env.SMS_DAILY_LIMIT_PER_NUMBER, 10) || 8;
+  const overall = parseInt(process.env.SMS_DAILY_LIMIT, 10) || 1000;
+  if ((await Quota.hit(`sms:${sha256Hex(mobileNumber)}`, DAY_MS)) > perNumber) {
+    throw httpError(429, 'Too many codes were requested for this number today. Please try again tomorrow.');
+  }
+  if ((await Quota.hit('sms:all', DAY_MS)) > overall) {
+    await sendAlert('sms-limit', 'the daily SMS limit was reached. New sign-ups and password resets are paused.');
+    throw httpError(503, 'Verification codes are unavailable right now. Please try again later.', 'SMS_LIMIT');
+  }
+}
+
+/** Save a new code. The unique index lets only one request through per number during the waiting time. */
+async function storeOtp(mobileNumber, purpose) {
+  const otp = generateNumericOtp();
+  const now = Date.now();
+  try {
+    await OtpVerification.findOneAndUpdate(
+      { mobileNumber, purpose, lastSentAt: { $lte: new Date(now - OTP_COOLDOWN_MS) } },
+      {
+        $set: {
+          otpHash: sha256Hex(otp),
+          attempts: 0,
+          verifiedTokenHash: null,
+          lastSentAt: new Date(now),
+          expiresAt: new Date(now + OTP_TTL_MS),
+        },
+      },
+      { upsert: true }
+    );
+  } catch (err) {
+    if (err.code === 11000) throw httpError(429, 'Please wait before requesting another verification code');
+    throw err;
+  }
+  return otp;
+}
+
+async function deliverOtp(mobileNumber, purpose, otp, requestId) {
+  try {
+    await getTwilioClient().messages.create({
       body: `Your CiviSmart verification code is ${otp}. Valid for 10 minutes. Do not share this code.`,
       from: process.env.TWILIO_PHONE_NUMBER,
       to: `+91${mobileNumber}`,
     });
-
-    await OtpVerification.findOneAndUpdate(
-      { mobileNumber, purpose },
-      {
-        mobileNumber,
-        purpose,
-        otpHash,
-        attempts: 0,
-        maxAttempts: 5,
-        verifiedTokenHash: null,
-        lastSentAt: new Date(),
-        expiresAt,
-      },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
-
-    logger.info('OTP dispatched via SMS', { requestId: req.requestId, purpose });
-    res.status(200).json({ message: 'Verification code sent successfully' });
+    logger.info('OTP dispatched via SMS', { requestId, purpose });
   } catch (error) {
-    logger.error('Failed to send OTP SMS', { requestId: req.requestId, error: error.message });
-    res.status(503);
-    throw new Error('Unable to deliver SMS verification code right now. Please try again later.');
+    logger.error('Failed to send OTP SMS', { requestId, error: error.message });
+    await OtpVerification.deleteOne({ mobileNumber, purpose });
+    await sendAlert('sms', 'verification codes could not be sent by SMS.');
+    throw httpError(503, 'Unable to deliver SMS verification code right now. Please try again later.', 'SMS_FAILED');
   }
-});
+}
 
 // @desc    Verify OTP and issue a short-lived verification proof token
 // @route   POST /api/users/verify-otp
@@ -181,37 +221,28 @@ const verifyOtp = asyncHandler(async (req, res) => {
     throw new Error('Valid 10-digit mobile number and 6-digit OTP are required');
   }
 
-  const record = await OtpVerification.findOne({ mobileNumber, purpose });
-  if (!record || !record.otpHash) {
-    res.status(400);
-    throw new Error('Verification code expired or not requested. Please request a new code.');
-  }
-
-  if (Date.now() > record.expiresAt.getTime()) {
-    await OtpVerification.deleteOne({ _id: record._id });
-    res.status(400);
-    throw new Error('Verification code expired. Please request a new code.');
-  }
-
-  if (record.attempts >= record.maxAttempts) {
-    await OtpVerification.deleteOne({ _id: record._id });
-    res.status(429);
-    throw new Error('Too many incorrect OTP attempts. Please request a new code.');
-  }
-
-  const candidateHash = sha256Hex(otp);
-  if (!timingSafeEqualHex(candidateHash, record.otpHash)) {
-    record.attempts += 1;
-    await record.save();
-    res.status(400);
-    throw new Error('Incorrect OTP. Please try again.');
+  // Count the attempt and read the code in one step, so parallel guesses cannot get extra tries
+  const record = await OtpVerification.findOneAndUpdate(
+    { mobileNumber, purpose, otpHash: { $ne: null }, attempts: { $lt: OTP_MAX_ATTEMPTS }, expiresAt: { $gt: new Date() } },
+    { $inc: { attempts: 1 } },
+    { returnDocument: 'after' }
+  );
+  if (!record || !timingSafeEqualHex(sha256Hex(otp), record.otpHash)) {
+    throw httpError(400, 'Incorrect or expired code. Check it, or request a new one.');
   }
 
   const verificationToken = generateOpaqueToken(24);
-  record.otpHash = null;
-  record.verifiedTokenHash = sha256Hex(verificationToken);
-  record.expiresAt = new Date(Date.now() + OTP_TTL_MS);
-  await record.save();
+  const used = await OtpVerification.updateOne(
+    { _id: record._id, otpHash: record.otpHash },
+    {
+      $set: {
+        otpHash: null,
+        verifiedTokenHash: sha256Hex(verificationToken),
+        expiresAt: new Date(Date.now() + OTP_TTL_MS),
+      },
+    }
+  );
+  if (used.modifiedCount !== 1) throw httpError(400, 'This code was already used. Please request a new one.');
 
   res.status(200).json({
     message: 'OTP verified successfully',
@@ -241,6 +272,10 @@ const registerUser = asyncHandler(async (req, res) => {
   }
 
   // Server-side enforcement that OTP verification actually succeeded for this mobile number
+  if (req.body?.consent !== true && req.body?.consent !== 'true') {
+    throw httpError(400, 'Please agree to the privacy notice and terms to register');
+  }
+
   const otpRecord = await OtpVerification.findOne({ mobileNumber, purpose: 'register' });
   if (
     !otpRecord ||
@@ -277,6 +312,7 @@ const registerUser = asyncHandler(async (req, res) => {
     mobileNumber,
     password: hashedPassword,
     userType: 'citizen',
+    consentAt: new Date(),
   });
 
   await OtpVerification.deleteOne({ _id: otpRecord._id });
@@ -317,50 +353,52 @@ const loginUser = asyncHandler(async (req, res) => {
     query = { citizenId: identifier };
   }
 
-  const user = await User.findOne(query).select('+adharNumber');
-  if (!user) {
-    res.status(401);
-    throw new Error('Invalid credentials');
+  // Counted per account and address, so a stranger cannot lock the owner out. The reply is the same
+  // whether or not the account exists. The daily limit covers guessing from many addresses, and
+  // does not apply to an address that has signed in to this account before.
+  const accountKey = `login:${sha256Hex(normalizedDigits || identifier.toUpperCase())}`;
+  const addressKey = `${accountKey}:${sha256Hex(req.ip)}`;
+  const knownKey = `known:${addressKey}`;
+  if (
+    (await Quota.hit(addressKey, LOGIN_WINDOW_MS)) > LOGIN_MAX_FAILURES ||
+    ((await Quota.peek(accountKey, DAY_MS)) >= LOGIN_MAX_DAILY_FAILURES && !(await Quota.peek(knownKey, KNOWN_ADDRESS_MS)))
+  ) {
+    throw httpError(429, 'Too many sign-in attempts. Please wait 15 minutes, or reset your password.');
+  }
+
+  const user = await User.findOne(query).select('+adharNumber +mfaSecret +mfaLastStep +mfaRecoveryHashes');
+  const isMatch = await bcrypt.compare(password, user ? user.password : UNKNOWN_USER_HASH);
+  if (!user || !isMatch) {
+    await Quota.hit(accountKey, DAY_MS);
+    if (user) await recordLoginFailure(req, user);
+    throw httpError(401, 'Invalid credentials');
   }
 
   if (user.isSuspended) {
-    res.status(403);
-    throw new Error('Account is suspended. Contact your administrator.');
+    throw httpError(403, 'Account is suspended. Contact your administrator.');
   }
 
-  if (user.lockUntil && user.lockUntil.getTime() > Date.now()) {
-    res.status(429);
-    throw new Error('Account temporarily locked due to repeated failed sign-in attempts. Try again later.');
-  }
-
-  const isMatch = await bcrypt.compare(password, user.password);
-  if (!isMatch) {
-    user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
-    if (user.failedLoginAttempts >= LOGIN_MAX_FAILURES) {
-      user.lockUntil = new Date(Date.now() + LOGIN_LOCK_MS);
+  if (user.mfaEnabled) {
+    const code = req.body?.mfaCode ? String(req.body.mfaCode).trim() : '';
+    if (!code) {
+      await Quota.clear(addressKey, LOGIN_WINDOW_MS);
+      throw httpError(401, 'Enter the code from your authenticator app', 'MFA_REQUIRED');
     }
-    await user.save();
-
-    await AuditLog.record({
-      actorId: user._id,
-      actorRole: user.userType,
-      action: 'LOGIN_FAILED',
-      targetType: 'User',
-      targetId: user._id.toString(),
-      ...getAuditMeta(req),
-    });
-
-    res.status(401);
-    throw new Error('Invalid credentials');
+    // Codes have their own limit, because the password step clears the one above
+    if ((await Quota.hit(`mfa:${user._id}`, LOGIN_WINDOW_MS)) > MFA_MAX_ATTEMPTS) {
+      throw httpError(429, 'Too many codes were entered. Please wait 15 minutes.');
+    }
+    if (!(await consumeMfaCode(user, code))) {
+      await recordLoginFailure(req, user);
+      throw httpError(401, 'That code is not valid. Enter the newest code from your app.', 'MFA_INVALID');
+    }
+    await Quota.clear(`mfa:${user._id}`, LOGIN_WINDOW_MS);
   }
+  await Quota.clear(addressKey, LOGIN_WINDOW_MS);
+  await Quota.hit(knownKey, KNOWN_ADDRESS_MS);
 
   // Opportunistically migrate legacy plaintext Aadhaar records to keyed HMAC + last4
   let dirty = false;
-  if (user.failedLoginAttempts > 0 || user.lockUntil) {
-    user.failedLoginAttempts = 0;
-    user.lockUntil = null;
-    dirty = true;
-  }
   if (normalizedDigits && (!user.adharHash || user.adharNumber)) {
     user.adharHash = hashAadhaar(normalizedDigits);
     user.adharLast4 = normalizedDigits.slice(-4);
@@ -390,8 +428,24 @@ const loginUser = asyncHandler(async (req, res) => {
 // @route   POST /api/users/logout
 // @access  Public / Optional Auth
 const logoutUser = asyncHandler(async (req, res) => {
-  if (req.user && req.body?.allDevices) {
-    await User.updateOne({ _id: req.user._id }, { $inc: { tokenVersion: 1 } });
+  const { token } = extractTokenFromRequest(req);
+  if (token) {
+    try {
+      const { user, decoded } = await verifySession(token);
+      if (req.body?.allDevices) {
+        await User.updateOne({ _id: user._id }, { $inc: { tokenVersion: 1 } });
+        disconnectUser(req.app, user._id);
+      } else if (decoded.jti) {
+        await RevokedSession.updateOne(
+          { _id: decoded.jti },
+          { $set: { expiresAt: new Date(decoded.exp * 1000) } },
+          { upsert: true }
+        );
+        disconnectSession(req.app, decoded.jti);
+      }
+    } catch (err) {
+      if (!err.status) throw err; // An expired session needs no further work
+    }
   }
   clearAuthCookies(res);
   res.json({ message: 'Signed out successfully' });
@@ -442,8 +496,6 @@ const resetPassword = asyncHandler(async (req, res) => {
   const salt = await bcrypt.genSalt(12);
   user.password = await bcrypt.hash(newPassword, salt);
   user.tokenVersion = (user.tokenVersion || 0) + 1;
-  user.failedLoginAttempts = 0;
-  user.lockUntil = null;
   user.mustChangePassword = false;
   if (!user.adharHash) {
     user.adharHash = adharHash;
@@ -451,6 +503,7 @@ const resetPassword = asyncHandler(async (req, res) => {
     user.adharNumber = undefined;
   }
   await user.save();
+  disconnectUser(req.app, user._id);
 
   await OtpVerification.deleteOne({ _id: otpRecord._id });
   clearAuthCookies(res);
@@ -473,10 +526,11 @@ const resetPassword = asyncHandler(async (req, res) => {
 const changePassword = asyncHandler(async (req, res) => {
   const { currentPassword, newPassword } = req.body || {};
 
-  if (!currentPassword || !newPassword) {
+  if (typeof currentPassword !== 'string' || !currentPassword || !newPassword) {
     res.status(400);
     throw new Error('Current password and new password are required');
   }
+  if (currentPassword === newPassword) throw httpError(400, 'The new password must be different from the current one');
 
   const strength = validatePasswordStrength(newPassword);
   if (!strength.valid) {
@@ -501,6 +555,7 @@ const changePassword = asyncHandler(async (req, res) => {
   user.tokenVersion = (user.tokenVersion || 0) + 1;
   user.mustChangePassword = false;
   await user.save();
+  disconnectUser(req.app, user._id);
 
   const token = signUserToken(user);
   setAuthCookies(res, token);
@@ -527,7 +582,8 @@ const updateUserProfile = asyncHandler(async (req, res) => {
     throw new Error('User not found');
   }
 
-  const { name, mobileNumber, currentPassword } = req.body || {};
+  const { name, mobileNumber, currentPassword, verificationToken } = req.body || {};
+  let previousNumber = null;
 
   if (name !== undefined) {
     const trimmedName = String(name).trim();
@@ -556,11 +612,32 @@ const updateUserProfile = asyncHandler(async (req, res) => {
         res.status(409);
         throw new Error('User with this Mobile Number already exists');
       }
+
+      const proof = await OtpVerification.findOne({ mobileNumber: normalized, purpose: 'profile_phone' });
+      if (
+        !proof?.verifiedTokenHash ||
+        Date.now() > proof.expiresAt.getTime() ||
+        !timingSafeEqualHex(sha256Hex(String(verificationToken || '')), proof.verifiedTokenHash)
+      ) {
+        throw httpError(403, 'Please confirm the new mobile number with the code we send to it', 'PHONE_NOT_VERIFIED');
+      }
+      await OtpVerification.deleteOne({ _id: proof._id });
+      previousNumber = user.mobileNumber;
       user.mobileNumber = normalized;
     }
   }
 
   const updatedUser = await user.save();
+  if (previousNumber) {
+    await AuditLog.record({
+      actorId: user._id,
+      actorRole: user.userType,
+      action: 'MOBILE_NUMBER_CHANGED',
+      targetType: 'User',
+      targetId: user._id.toString(),
+      ...getAuditMeta(req),
+    });
+  }
   res.json(serializeUser(updatedUser));
 });
 
@@ -603,6 +680,8 @@ const deleteMyAccount = asyncHandler(async (req, res) => {
   }
   await Complaint.deleteMany({ user: user._id });
   await User.deleteOne({ _id: user._id });
+  await OtpVerification.deleteMany({ mobileNumber: user.mobileNumber });
+  disconnectUser(req.app, user._id);
 
   clearAuthCookies(res);
 
@@ -618,7 +697,129 @@ const deleteMyAccount = asyncHandler(async (req, res) => {
   res.json({ message: 'Account and associated reports permanently deleted' });
 });
 
+// @desc    Download everything stored about the signed-in user
+// @route   GET /api/users/me/export
+// @access  Private
+const exportMyData = asyncHandler(async (req, res) => {
+  const [reports, activity] = await Promise.all([
+    Complaint.find({ user: req.user._id }).select('-user -__v').sort({ createdAt: -1 }).lean(),
+    AuditLog.find({ actorId: req.user._id }).select('action ipAddress createdAt -_id').sort({ createdAt: -1 }).lean(),
+  ]);
+  res.setHeader('Content-Disposition', 'attachment; filename="civismart-my-data.json"');
+  res.json({
+    exportedAt: new Date(),
+    profile: { ...serializeUser(req.user), createdAt: req.user.createdAt, consentAt: req.user.consentAt },
+    reports,
+    activity,
+  });
+});
+
+/** Accept an authenticator code or a recovery code. Each can be used only once. */
+async function consumeMfaCode(user, code) {
+  const step = matchTotp(decryptSecret(user.mfaSecret), code);
+  const change =
+    step !== null
+      ? [{ $or: [{ mfaLastStep: null }, { mfaLastStep: { $lt: step } }] }, { $set: { mfaLastStep: step } }]
+      : [
+          { mfaRecoveryHashes: sha256Hex(code.toUpperCase()) },
+          { $pull: { mfaRecoveryHashes: sha256Hex(code.toUpperCase()) } },
+        ];
+  const result = await User.updateOne({ _id: user._id, ...change[0] }, change[1]);
+  return result.modifiedCount === 1;
+}
+
+async function recordLoginFailure(req, user) {
+  await AuditLog.record({
+    actorId: user._id,
+    actorRole: user.userType,
+    action: 'LOGIN_FAILED',
+    targetType: 'User',
+    targetId: user._id.toString(),
+    ...getAuditMeta(req),
+  });
+}
+
+async function requirePassword(user, password) {
+  if (typeof password !== 'string' || !(await bcrypt.compare(password, user.password))) {
+    throw httpError(403, 'Current password is incorrect');
+  }
+}
+
+const recordMfaChange = (req, action) =>
+  AuditLog.record({
+    actorId: req.user._id,
+    actorRole: req.user.userType,
+    action,
+    targetType: 'User',
+    targetId: req.user._id.toString(),
+    ...getAuditMeta(req),
+  });
+
+// @desc    Start two-step sign-in: create a secret for an authenticator app
+// @route   POST /api/users/mfa/setup
+// @access  Private
+const setupMfa = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user._id);
+  await requirePassword(user, req.body?.password);
+  if (user.mfaEnabled) throw httpError(409, 'Two-step sign-in is already on');
+
+  const secret = generateTotpSecret();
+  user.mfaSecret = encryptSecret(secret);
+  await user.save();
+
+  const uri = `otpauth://totp/CiviSmart:${encodeURIComponent(user.name)}?secret=${secret}&issuer=CiviSmart`;
+  res.json({ secret, qrCode: await QRCode.toDataURL(uri, { margin: 1, width: 220 }) });
+});
+
+// @desc    Finish two-step sign-in with a first code; returns one-time recovery codes
+// @route   POST /api/users/mfa/enable
+// @access  Private
+const enableMfa = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user._id).select('+mfaSecret');
+  if (user.mfaEnabled || !user.mfaSecret) throw httpError(409, 'Start the setup again');
+  if ((await Quota.hit(`mfa:${user._id}`, LOGIN_WINDOW_MS)) > MFA_MAX_ATTEMPTS) {
+    throw httpError(429, 'Too many codes were entered. Please wait 15 minutes.');
+  }
+
+  const step = matchTotp(decryptSecret(user.mfaSecret), String(req.body?.code || '').trim());
+  if (step === null) throw httpError(400, 'That code is not valid. Enter the newest code from your app.');
+
+  const recoveryCodes = Array.from({ length: 8 }, () => {
+    const raw = generateOpaqueToken(5).toUpperCase();
+    return `${raw.slice(0, 5)}-${raw.slice(5)}`;
+  });
+  user.mfaEnabled = true;
+  user.mfaLastStep = step;
+  user.mfaRecoveryHashes = recoveryCodes.map(sha256Hex);
+  user.tokenVersion = (user.tokenVersion || 0) + 1; // Sign out sessions that skipped the second step
+  await user.save();
+  disconnectUser(req.app, user._id);
+  setAuthCookies(res, signUserToken(user));
+  await recordMfaChange(req, 'MFA_ENABLED');
+  res.json({ recoveryCodes, user: serializeUser(user) });
+});
+
+// @desc    Turn two-step sign-in off (required for administrators, so not available to them)
+// @route   POST /api/users/mfa/disable
+// @access  Private
+const disableMfa = asyncHandler(async (req, res) => {
+  if (req.user.userType === 'admin') throw httpError(403, 'Administrators must use two-step sign-in');
+  const user = await User.findById(req.user._id);
+  await requirePassword(user, req.body?.password);
+  user.mfaEnabled = false;
+  user.mfaSecret = undefined;
+  user.mfaLastStep = undefined;
+  user.mfaRecoveryHashes = undefined;
+  await user.save();
+  await recordMfaChange(req, 'MFA_DISABLED');
+  res.json(serializeUser(user));
+});
+
 module.exports = {
+  exportMyData,
+  setupMfa,
+  enableMfa,
+  disableMfa,
   getCsrfToken,
   getMe,
   loginUser,

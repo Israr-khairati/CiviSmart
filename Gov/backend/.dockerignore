@@ -1,0 +1,13 @@
+node_modules
+build
+uploads
+backups
+tests
+src/__tests__
+.env
+.env.*
+*.log
+logs
+.git
+Dockerfile
+.dockerignore

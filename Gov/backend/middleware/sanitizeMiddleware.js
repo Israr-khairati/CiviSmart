@@ -39,16 +39,13 @@ function requestContextAndSanitize(req, res, next) {
   if (req.params && typeof req.params === 'object') {
     req.params = stripUnsafeKeys(req.params);
   }
-  // Mutate req.query keys in-place in Express 5 where req.query is a getter
-  if (req.query && typeof req.query === 'object') {
-    for (const key of Object.keys(req.query)) {
-      if (key.startsWith('$') || key.includes('.')) {
-        delete req.query[key];
-      } else {
-        req.query[key] = stripUnsafeKeys(req.query[key]);
-      }
-    }
-  }
+  // Express 5 parses the query again on every read, so replace the getter with the cleaned value
+  Object.defineProperty(req, 'query', {
+    value: stripUnsafeKeys({ ...req.query }),
+    writable: true,
+    configurable: true,
+    enumerable: true,
+  });
 
   next();
 }

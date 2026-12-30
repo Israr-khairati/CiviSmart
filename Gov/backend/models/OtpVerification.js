@@ -5,7 +5,6 @@ const otpVerificationSchema = mongoose.Schema(
     mobileNumber: {
       type: String,
       required: true,
-      index: true,
     },
     purpose: {
       type: String,
@@ -43,6 +42,6 @@ const otpVerificationSchema = mongoose.Schema(
   }
 );
 
-otpVerificationSchema.index({ mobileNumber: 1, purpose: 1 });
+otpVerificationSchema.index({ mobileNumber: 1, purpose: 1 }, { unique: true });
 
 module.exports = mongoose.model('OtpVerification', otpVerificationSchema);

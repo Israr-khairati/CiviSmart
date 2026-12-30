@@ -2,6 +2,8 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const sharp = require('sharp');
+const httpError = require('../utils/httpError');
 
 const UPLOADS_DIR = path.join(__dirname, '..', 'uploads');
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -58,7 +60,7 @@ function createFileFilter(allowedMap, label) {
     if (allowedMimes && allowedMimes.includes((file.mimetype || '').toLowerCase())) {
       cb(null, true);
     } else {
-      cb(new Error(`Invalid ${label} file format. Allowed extensions: ${Object.keys(allowedMap).join(', ')}`));
+      cb(httpError(400, `Invalid ${label} file format. Allowed extensions: ${Object.keys(allowedMap).join(', ')}`));
     }
   };
 }
@@ -126,6 +128,16 @@ function isAudioMagicValid(buf) {
 }
 
 /**
+ * Rewrite an image from its pixels. This removes the GPS position and other hidden details
+ * a camera stores, and refuses files that only pretend to be images.
+ */
+async function reencodeImage(filePath) {
+  const image = sharp(await fs.promises.readFile(filePath), { limitInputPixels: 50e6, failOn: 'error' }).rotate();
+  const isPng = path.extname(filePath) === '.png';
+  await fs.promises.writeFile(filePath, await (isPng ? image.png() : image.jpeg({ quality: 88 })).toBuffer());
+}
+
+/**
  * Post-upload magic-byte verification middleware for images.
  */
 async function validateUploadedImage(req, res, next) {
@@ -138,12 +150,13 @@ async function validateUploadedImage(req, res, next) {
       res.status(400);
       return next(new Error('Invalid image content: file signature does not match JPG or PNG'));
     }
+    await reencodeImage(req.file.path);
     return next();
-  } catch (err) {
+  } catch (_err) {
     await safeUnlink(req.file.path);
     req.file = null;
     res.status(400);
-    return next(new Error('Unable to inspect uploaded image file'));
+    return next(new Error('The image could not be read. Please choose another photo.'));
   }
 }
 
@@ -161,7 +174,7 @@ async function validateUploadedAudio(req, res, next) {
       return next(new Error('Invalid audio content: unsupported or malformed file signature'));
     }
     return next();
-  } catch (err) {
+  } catch (_err) {
     await safeUnlink(req.file.path);
     req.file = null;
     res.status(400);

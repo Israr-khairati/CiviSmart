@@ -5,16 +5,13 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 
-process.env.NODE_ENV = 'test';
-process.env.ENABLE_PYTHON_WORKER = 'false';
-process.env.JWT_SECRET = 'test-jwt-secret-key-at-least-32-chars-long';
-process.env.AADHAAR_HMAC_SECRET = 'test-aadhaar-hmac-secret-at-least-32-chars';
+require('./helpers').useMemoryStores();
 
 const app = require('../app');
 const User = require('../models/User');
 const OtpVerification = require('../models/OtpVerification');
 const Complaint = require('../models/Complaint');
-const { hashAadhaar, sha256Hex } = require('../utils/crypto');
+const { hashAadhaar } = require('../utils/crypto');
 const { signUserToken, AUTH_COOKIE_NAME } = require('../middleware/authMiddleware');
 
 function makeUser(overrides = {}) {
@@ -31,8 +28,6 @@ function makeUser(overrides = {}) {
     permissions: { canRead: true, canWrite: true, canDelete: false },
     tokenVersion: 0,
     isSuspended: false,
-    failedLoginAttempts: 0,
-    lockUntil: null,
     save: async function save() {
       return this;
     },
@@ -61,7 +56,7 @@ test('CORS rejects untrusted external origins without wildcard', async () => {
 test('/health reports degraded (503) when database is disconnected', async () => {
   const res = await request(app).get('/health');
   assert.equal(res.status, 503);
-  assert.equal(res.body.database, 'disconnected');
+  assert.deepEqual(res.body, { status: 'degraded' });
 });
 
 test('GET /api/complaints/public requires authentication and omits user PII', async (t) => {
@@ -110,27 +105,15 @@ test('POST /api/users blocks registration without valid server OTP verification 
     mobileNumber: '9876543210',
     password: 'ValidPass1',
     verificationToken: 'forged-token',
+    consent: true,
   });
   assert.equal(res.status, 403);
   assert.match(res.body.message, /OTP verification/i);
 });
 
 test('OTP verification locks out after exceeding max attempts', async (t) => {
-  const mockRecord = {
-    _id: 'otp1',
-    mobileNumber: '9876543210',
-    purpose: 'register',
-    otpHash: sha256Hex('111111'),
-    attempts: 5,
-    maxAttempts: 5,
-    expiresAt: new Date(Date.now() + 60000),
-  };
-
-  t.mock.method(OtpVerification, 'findOne', async () => mockRecord);
-  let deleted = false;
-  t.mock.method(OtpVerification, 'deleteOne', async () => {
-    deleted = true;
-  });
+  // The database only returns a code that still has attempts left
+  const find = t.mock.method(OtpVerification, 'findOneAndUpdate', async () => null);
 
   const res = await request(app).post('/api/users/verify-otp').send({
     mobileNumber: '9876543210',
@@ -138,8 +121,9 @@ test('OTP verification locks out after exceeding max attempts', async (t) => {
     purpose: 'register',
   });
 
-  assert.equal(res.status, 429);
-  assert.equal(deleted, true);
+  assert.equal(res.status, 400);
+  assert.deepEqual(find.mock.calls[0].arguments[0].attempts, { $lt: 5 });
+  assert.deepEqual(find.mock.calls[0].arguments[1], { $inc: { attempts: 1 } });
 });
 
 test('Suspended user and revoked tokenVersion cannot access protected routes', async (t) => {

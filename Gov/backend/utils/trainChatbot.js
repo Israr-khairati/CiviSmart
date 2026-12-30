@@ -28,7 +28,7 @@ const trainModel = () => {
   classifier.train();
 
   console.log('💾 Saving model...');
-  classifier.save(modelSavePath, (err, classifier) => {
+  classifier.save(modelSavePath, (err) => {
     if (err) {
       console.error('❌ Error saving model:', err);
     } else {

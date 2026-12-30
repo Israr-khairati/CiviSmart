@@ -36,12 +36,12 @@ function getJwtSecret() {
  * Resolve keyed HMAC secret used to hash Aadhaar numbers without plaintext storage.
  */
 function getAadhaarHmacSecret() {
-  const secret = process.env.AADHAAR_HMAC_SECRET || process.env.JWT_SECRET;
+  const secret = process.env.AADHAAR_HMAC_SECRET || (isProduction() ? '' : process.env.JWT_SECRET);
   if (secret && secret.length >= 16) {
     return secret;
   }
   if (isProduction()) {
-    throw new Error('FATAL: AADHAAR_HMAC_SECRET (or strong JWT_SECRET) must be set in production.');
+    throw new Error('FATAL: AADHAAR_HMAC_SECRET must be set (>= 16 chars) in production.');
   }
   if (secret) return secret;
   return 'civismart-local-dev-aadhaar-hmac-change-me';
@@ -66,19 +66,42 @@ function getAllowedOrigins() {
 }
 
 /**
+ * Number of reverse proxies in front of this server. Express uses it to find the visitor's address,
+ * which rate limits and audit logs depend on. Too low: all visitors share one limit.
+ * Too high: visitors can forge their address.
+ */
+function getTrustProxyHops() {
+  const raw = (process.env.TRUST_PROXY_HOPS || '').trim();
+  if (!raw) return 1;
+  if (!/^\d$/.test(raw)) {
+    throw new Error('FATAL: TRUST_PROXY_HOPS must be a whole number from 0 to 9.');
+  }
+  return Number(raw);
+}
+
+/**
  * Validate critical runtime environment configuration before starting the HTTP server.
  */
 function validateEnv() {
   if (isTest()) return;
+  getTrustProxyHops();
 
   if (isProduction()) {
-    const required = ['MONGO_URI', 'JWT_SECRET', 'CORS_ORIGINS'];
+    const required = ['MONGO_URI', 'JWT_SECRET', 'AADHAAR_HMAC_SECRET', 'CORS_ORIGINS'];
     const missing = required.filter((key) => !process.env[key] || !process.env[key].trim());
     if (missing.length > 0) {
       throw new Error(`FATAL: Missing required production environment variables: ${missing.join(', ')}`);
     }
-    if (process.env.JWT_SECRET.length < 32) {
-      throw new Error('FATAL: JWT_SECRET must be at least 32 characters in production.');
+    for (const key of ['JWT_SECRET', 'AADHAAR_HMAC_SECRET']) {
+      if (process.env[key].length < 32) {
+        throw new Error(`FATAL: ${key} must be at least 32 characters in production.`);
+      }
+      if (process.env[key].startsWith('replace-with-')) {
+        throw new Error(`FATAL: ${key} still has the example value. Generate a random one.`);
+      }
+    }
+    if (process.env.JWT_SECRET === process.env.AADHAAR_HMAC_SECRET) {
+      throw new Error('FATAL: AADHAAR_HMAC_SECRET must be different from JWT_SECRET.');
     }
     if (getAllowedOrigins().length === 0) {
       throw new Error('FATAL: CORS_ORIGINS must specify at least one explicit origin in production (wildcards disallowed).');
@@ -92,5 +115,6 @@ module.exports = {
   getJwtSecret,
   getAadhaarHmacSecret,
   getAllowedOrigins,
+  getTrustProxyHops,
   validateEnv,
 };

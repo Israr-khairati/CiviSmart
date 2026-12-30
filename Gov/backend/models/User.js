@@ -76,13 +76,25 @@ const userSchema = mongoose.Schema(
       type: Boolean,
       default: false,
     },
-    failedLoginAttempts: {
-      type: Number,
-      default: 0,
+    mfaEnabled: {
+      type: Boolean,
+      default: false,
     },
-    lockUntil: {
+    mfaSecret: {
+      type: String,
+      select: false,
+    },
+    mfaLastStep: {
+      type: Number,
+      select: false,
+    },
+    mfaRecoveryHashes: {
+      type: [String],
+      default: undefined,
+      select: false,
+    },
+    consentAt: {
       type: Date,
-      default: null,
     },
   },
   {

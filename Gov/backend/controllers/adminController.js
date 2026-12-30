@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const User = require('../models/User');
 const Complaint = require('../models/Complaint');
 const AuditLog = require('../models/AuditLog');
+const { disconnectUser } = require('../utils/realtime');
 const {
   normalizeAadhaar,
   normalizeMobile,
@@ -155,9 +156,11 @@ const resetOfficerPassword = asyncHandler(async (req, res) => {
   user.password = await bcrypt.hash(newPassword, salt);
   user.tokenVersion = (user.tokenVersion || 0) + 1;
   user.mustChangePassword = true;
-  user.failedLoginAttempts = 0;
-  user.lockUntil = null;
+  user.mfaEnabled = false;
+  user.mfaSecret = undefined;
+  user.mfaRecoveryHashes = undefined;
   await user.save();
+  disconnectUser(req.app, user._id);
 
   await AuditLog.record({
     ...getAuditMeta(req),
@@ -278,6 +281,7 @@ const toggleOfficerSuspension = asyncHandler(async (req, res) => {
     user.tokenVersion = (user.tokenVersion || 0) + 1;
   }
   await user.save();
+  if (user.isSuspended) disconnectUser(req.app, user._id);
 
   await AuditLog.record({
     ...getAuditMeta(req),
@@ -301,6 +305,7 @@ const deleteOfficer = asyncHandler(async (req, res) => {
   }
 
   await user.deleteOne();
+  disconnectUser(req.app, user._id);
 
   await AuditLog.record({
     ...getAuditMeta(req),
@@ -326,7 +331,15 @@ const getAnalytics = asyncHandler(async (req, res) => {
     ]);
 
   const [categoryStats, statusStats, recentComplaints] = await Promise.all([
-    Complaint.aggregate([{ $group: { _id: '$category', count: { $sum: 1 } } }]),
+    Complaint.aggregate([
+      {
+        $group: {
+          _id: '$category',
+          count: { $sum: 1 },
+          resolved: { $sum: { $cond: [{ $eq: ['$status', 'Resolved'] }, 1, 0] } },
+        },
+      },
+    ]),
     Complaint.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
     Complaint.find({})
       .sort({ createdAt: -1 })

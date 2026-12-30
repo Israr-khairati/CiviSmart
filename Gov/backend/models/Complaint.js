@@ -74,6 +74,15 @@ const complaintSchema = mongoose.Schema(
       enum: ['Low', 'Medium', 'High'],
       default: 'Medium',
     },
+    prioritySource: {
+      type: String,
+      enum: ['default', 'ai', 'staff'],
+      default: 'default',
+    },
+    submissionId: {
+      type: String,
+      match: /^[A-Za-z0-9-]{16,64}$/,
+    },
     aiPriorityReasoning: {
       type: String,
       required: false,
@@ -128,6 +137,15 @@ const complaintSchema = mongoose.Schema(
 );
 
 complaintSchema.index({ user: 1, createdAt: -1 });
+// Sending the same form twice must not create two reports
+complaintSchema.index(
+  { user: 1, submissionId: 1 },
+  { unique: true, partialFilterExpression: { submissionId: { $type: 'string' } } }
+);
+// Newest first across the whole city
+complaintSchema.index({ createdAt: -1 });
+complaintSchema.index({ image: 1 }, { sparse: true });
+complaintSchema.index({ resolvedImage: 1 }, { sparse: true });
 complaintSchema.index({ category: 1, status: 1, createdAt: -1 });
 complaintSchema.index({ status: 1, createdAt: -1 });
 complaintSchema.index({ 'location.latitude': 1, 'location.longitude': 1 });

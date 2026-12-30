@@ -1,5 +1,5 @@
 const express = require('express');
-const rateLimit = require('express-rate-limit');
+const { rateLimit } = require('express-rate-limit');
 const router = express.Router();
 const {
   getCsrfToken,
@@ -13,10 +13,12 @@ const {
   changePassword,
   updateUserProfile,
   deleteMyAccount,
+  exportMyData,
+  setupMfa,
+  enableMfa,
+  disableMfa,
 } = require('../controllers/userController');
-const { protect, extractTokenFromRequest } = require('../middleware/authMiddleware');
-const jwt = require('jsonwebtoken');
-const { getJwtSecret } = require('../config/env');
+const { protect } = require('../middleware/authMiddleware');
 
 const authRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -34,29 +36,20 @@ const otpRateLimiter = rateLimit({
   message: { message: 'Too many OTP requests. Please try again later.' },
 });
 
-function optionalAttachUser(req, _res, next) {
-  const { token } = extractTokenFromRequest(req);
-  if (token) {
-    try {
-      const decoded = jwt.verify(token, getJwtSecret());
-      req.user = { _id: decoded.id };
-    } catch (_err) {
-      // Ignore invalid token on logout
-    }
-  }
-  next();
-}
-
 router.get('/csrf', getCsrfToken);
 router.get('/me', protect, getMe);
 router.post('/', authRateLimiter, registerUser);
 router.post('/login', authRateLimiter, loginUser);
-router.post('/logout', optionalAttachUser, logoutUser);
+router.post('/logout', logoutUser);
 router.post('/send-otp', otpRateLimiter, sendOtp);
 router.post('/verify-otp', otpRateLimiter, verifyOtp);
 router.post('/reset-password', authRateLimiter, resetPassword);
-router.put('/change-password', protect, changePassword);
-router.put('/profile', protect, updateUserProfile);
-router.delete('/me', protect, deleteMyAccount);
+router.put('/change-password', authRateLimiter, protect, changePassword);
+router.post('/mfa/setup', authRateLimiter, protect, setupMfa);
+router.post('/mfa/enable', authRateLimiter, protect, enableMfa);
+router.post('/mfa/disable', authRateLimiter, protect, disableMfa);
+router.get('/me/export', protect, exportMyData);
+router.put('/profile', authRateLimiter, protect, updateUserProfile);
+router.delete('/me', authRateLimiter, protect, deleteMyAccount);
 
 module.exports = router;

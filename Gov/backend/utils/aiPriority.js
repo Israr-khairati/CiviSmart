@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const natural = require('natural');
 const mongoose = require('mongoose');
+const Quota = require('../models/Quota');
 const logger = require('./logger');
 
 dotenv.config();
@@ -58,6 +59,14 @@ const _shouldTryAnotherModel = (error) => {
   const msg = error && error.message ? String(error.message) : '';
   return msg.includes('404') || msg.includes('not found') || msg.includes('models/');
 };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Count one paid Gemini request. Throws once GEMINI_DAILY_LIMIT is reached, so callers use their fallback. */
+async function spendGeminiRequest() {
+  const limit = parseInt(process.env.GEMINI_DAILY_LIMIT, 10) || 1000;
+  if ((await Quota.hit('gemini', DAY_MS)) > limit) throw new Error('Daily Gemini limit reached');
+}
 
 function withTimeout(promise, ms = AI_TIMEOUT_MS, label = 'AI request') {
   return Promise.race([
@@ -115,6 +124,7 @@ const evaluatePriorityWithAI = async (imagePath, category) => {
     let text = '';
     for (const modelName of _getModelCandidates()) {
       try {
+        await spendGeminiRequest();
         const model = genAI.getGenerativeModel({
           model: modelName,
           generationConfig: { maxOutputTokens: 256 },
@@ -189,6 +199,7 @@ const verifyImageAuthenticityWithAI = async (imagePath) => {
     let text = '';
     for (const modelName of _getModelCandidates()) {
       try {
+        await spendGeminiRequest();
         const model = genAI.getGenerativeModel({
           model: modelName,
           generationConfig: { maxOutputTokens: 384 },
@@ -214,6 +225,11 @@ const verifyImageAuthenticityWithAI = async (imagePath) => {
     const priority = ['High', 'Medium', 'Low'].includes(evaluation.priority)
       ? evaluation.priority
       : 'Medium';
+
+    // An incomplete reply is not a failed check; let the caller treat it as unavailable
+    if (![evaluation.authenticity_score, evaluation.relevance_score].every(Number.isFinite)) {
+      throw new Error('Gemini reply is missing its scores');
+    }
 
     return {
       is_authentic: Boolean(evaluation.is_authentic),
@@ -352,6 +368,7 @@ module.exports = {
   handleChatQuery,
   verifyImageAuthenticityWithAI,
   genAI,
+  spendGeminiRequest,
   fileToGenerativePart,
   GEMINI_MODEL,
   preprocessQuery,
