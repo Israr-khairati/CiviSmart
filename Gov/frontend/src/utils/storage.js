@@ -42,6 +42,7 @@ export function writeSessionUser(user) {
     department: user.department || 'None',
     permissions: user.permissions || { canRead: true, canWrite: true, canDelete: false },
     mustChangePassword: Boolean(user.mustChangePassword),
+    mfaEnabled: Boolean(user.mfaEnabled),
   };
   writeSafeJson(SESSION_KEY, safeUser);
   return safeUser;

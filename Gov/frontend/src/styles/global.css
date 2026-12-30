@@ -182,6 +182,7 @@ img {
   text-decoration: none;
   text-align: left;
 }
+button.cs-link { min-height: 28px; }
 .cs-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---------- Inputs ---------- */
@@ -381,6 +382,7 @@ img {
 
 .cs-loader {
   min-height: 100vh;
+  min-height: 100svh;
   display: flex;
   flex-direction: column;
   align-items: center;

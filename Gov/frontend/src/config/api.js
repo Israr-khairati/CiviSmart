@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { clearSessionUser } from '../utils/storage';
 
-const RAW_API_URL = process.env.REACT_APP_API_URL || '';
+const RAW_API_URL = import.meta.env.REACT_APP_API_URL || '';
 export const API_BASE_URL = RAW_API_URL.replace(/\/+$/, '');
 export const SOCKET_URL = API_BASE_URL || undefined;
 
@@ -34,6 +34,11 @@ api.interceptors.response.use(
       reqUrl.includes('/api/users/verify-otp') ||
       reqUrl.includes('/api/users/me') ||
       reqUrl.endsWith('/api/users');
+
+    // The account must finish its security setup before it can do anything else
+    if (['PASSWORD_CHANGE_REQUIRED', 'MFA_SETUP_REQUIRED'].includes(error?.response?.data?.code)) {
+      window.location.assign('/security');
+    }
 
     if (status === 401 && !isAuthAttempt) {
       clearSessionUser();

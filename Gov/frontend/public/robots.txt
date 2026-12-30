@@ -1,8 +1,0 @@
-User-agent: *
-Disallow: /dashboard
-Disallow: /officer-dashboard
-Disallow: /admin-dashboard
-Disallow: /admin-portal
-Disallow: /api/
-
-Sitemap: /sitemap.xml

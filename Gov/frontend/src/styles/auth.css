@@ -1,5 +1,5 @@
-.ap { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); min-height: 100vh; }
-.ap-aside { position: sticky; top: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; height: 100vh; min-height: 640px; padding: 34px clamp(24px, 3.4vw, 52px); background: linear-gradient(180deg, var(--peacock-900), var(--peacock-700)); overflow: hidden; }
+.ap { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); min-height: 100vh; min-height: 100svh; }
+.ap-aside { position: sticky; top: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; height: 100vh; height: 100svh; min-height: 640px; padding: 34px clamp(24px, 3.4vw, 52px); background: linear-gradient(180deg, var(--peacock-900), var(--peacock-700)); overflow: hidden; }
 .ap-scene { flex: 1; min-height: 0; display: grid; align-items: center; }
 .ap-scene .city { height: 100%; max-height: 640px; }
 .ap .lp-brand { display: inline-flex; align-items: center; gap: 12px; align-self: flex-start; color: var(--text-primary); text-decoration: none; }
@@ -14,7 +14,7 @@
 .ap-topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 22px clamp(16px, 3vw, 36px); }
 .ap-topbar > div { display: flex; gap: 8px; }
 .ap-main { width: 100%; max-width: 500px; margin: auto; padding: 24px clamp(18px, 4vw, 32px) 64px; }
-.ap-main h1 { font-size: clamp(36px, 3.8vw, 50px); font-weight: 700; line-height: 1.04; letter-spacing: -0.025em; }
+.ap-main h1 { font-size: clamp(33px, 2.9vw, 42px); font-weight: 700; line-height: 1.04; letter-spacing: -0.025em; }
 .ap-lead { margin: 12px 0 30px; font-size: 17px; color: var(--text-secondary); }
 
 .ap-tabs { position: relative; display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 26px; padding: 5px; border-radius: var(--radius-lg); background-color: var(--bg-raised); }
@@ -53,5 +53,14 @@
   .ap-topbar { padding: 14px 12px; gap: 4px; }
   .ap-topbar .cs-btn { padding-inline: 8px; font-size: 14px; }
   .ap-topbar .cs-lang-trigger { min-width: 0; padding-inline: 10px; }
+  .ap-topbar .cs-lang-trigger .lucide-chevron-down { display: none; }
 }
 @media (max-height: 800px) { .ap-features span { display: none; } }
+@media (min-width: 1021px) and (max-height: 960px) {
+  .ap-topbar { padding-block: 14px; }
+  .ap-main { padding-block: 8px 24px; }
+  .ap-lead { margin-bottom: 20px; }
+  .ap-tabs { margin-bottom: 18px; }
+  .ap-form { gap: 13px; }
+  .ap-form .cs-input, .ap-otp-row .cs-btn { height: 46px; }
+}

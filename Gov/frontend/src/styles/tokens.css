@@ -25,7 +25,7 @@
 
   --text-primary: #06252a;
   --text-secondary: #38565b;
-  --text-muted: #526d71;
+  --text-muted: #4b6569;
   --text-inverse: #f2faf8;
 
   --border: rgba(6, 60, 68, 0.12);
@@ -103,7 +103,7 @@
 
   --text-primary: #edf8f6;
   --text-secondary: #aecbca;
-  --text-muted: #87a8a8;
+  --text-muted: #8fb0b0;
 
   --border: rgba(180, 232, 228, 0.12);
   --border-strong: rgba(180, 232, 228, 0.22);
