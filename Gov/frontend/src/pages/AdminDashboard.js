@@ -2,12 +2,14 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   ClipboardList,
+  CheckCheck,
+  HardHat,
+  Hourglass,
   BarChart3,
   Map as MapIcon,
   Users,
   ShieldAlert,
   CheckCircle2,
-  AlertCircle,
   ShieldCheck,
   AlertTriangle,
   MapPin,
@@ -16,9 +18,14 @@ import {
   X,
 } from 'lucide-react';
 import AppShell from '../components/AppShell';
+import CountUp from '../components/ui/CountUp';
+import PageLoader from '../components/ui/PageLoader';
+import StatCard from '../components/ui/StatCard';
+import Toast from '../components/ui/Toast';
 import { StatusTag, CategoryLabel } from '../components/StatusPill';
 import MapView from '../components/MapView';
 import ConfirmModal from '../components/ConfirmModal';
+import { toLocalDateKey } from '../utils/date';
 import api, { getMediaUrl } from '../config/api';
 import { readSessionUser, writeSessionUser, clearSessionUser } from '../utils/storage';
 
@@ -160,12 +167,7 @@ const AdminDashboard = () => {
   };
 
   if (loading || !userInfo) {
-    return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', backgroundColor: 'var(--bg-page)', color: 'var(--text-secondary)', gap: '10px' }}>
-        <span className="cs-spinner" />
-        <span>Loading administration portal</span>
-      </div>
-    );
+    return <PageLoader label="Loading administration portal" />;
   }
 
   const filteredComplaints = complaints
@@ -175,7 +177,7 @@ const AdminDashboard = () => {
       const priorityMatch = filterPriority === 'All' || c.priority === filterPriority;
       let dateMatch = true;
       if (filterDate) {
-        dateMatch = new Date(c.createdAt).toISOString().split('T')[0] === filterDate;
+        dateMatch = toLocalDateKey(c.createdAt) === filterDate;
       }
       return statusMatch && categoryMatch && priorityMatch && dateMatch;
     })
@@ -214,7 +216,10 @@ const AdminDashboard = () => {
     return { name: stat._id, total: stat.count, resolved };
   });
 
-  const maxChartValue = Math.max(4, ...chartCategories.map((c) => c.total));
+  // Rounded up to a multiple of four so every gridline lands on a whole number
+  const maxChartValue = Math.ceil((Math.max(4, ...chartCategories.map((c) => c.total))) / 4) * 4;
+  const chartWidth = Math.max(540, chartCategories.length * 108);
+  const chartSlot = (chartWidth - 60) / Math.max(1, chartCategories.length);
   const resolveRate = summary.total > 0 ? Math.round((summary.resolved / summary.total) * 100) : 0;
 
   const pageTitleMap = {
@@ -223,6 +228,15 @@ const AdminDashboard = () => {
     'Geospatial View': 'Geospatial map',
     'Audit Logs': 'Security & audit log',
   };
+
+  const summaryCards = (
+    <div className="cs-grid-4 cs-stats cs-stagger">
+      <StatCard label="Total reports" value={summary.total} note={`${summary.highPriority} high priority`} icon={ClipboardList} />
+      <StatCard label="Pending" value={summary.pending} note="Awaiting officer action" icon={Hourglass} tone="warning" />
+      <StatCard label="In progress" value={summary.inProgress} note="Active field dispatch" icon={HardHat} tone="info" />
+      <StatCard label="Resolved" value={summary.resolved} note={`${resolveRate}% resolve rate`} icon={CheckCheck} tone="positive" />
+    </div>
+  );
 
   return (
     <AppShell
@@ -255,50 +269,26 @@ const AdminDashboard = () => {
         },
       ]}
     >
-      {notification && (
-        <div className="cs-toast" role="status">
-          {notification.type === 'success' ? (
-            <CheckCircle2 size={16} strokeWidth={1.5} style={{ color: 'var(--positive)', flexShrink: 0 }} />
-          ) : (
-            <AlertCircle size={16} strokeWidth={1.5} style={{ color: 'var(--danger)', flexShrink: 0 }} />
-          )}
-          <span>{notification.message}</span>
-        </div>
-      )}
+      <Toast notification={notification} />
 
       {activeTab === 'Analytics' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
-          <div className="cs-grid-4">
-            {[
-              { label: 'Total reports', value: summary.total, note: `${summary.highPriority} high priority`, color: 'var(--text-primary)' },
-              { label: 'Pending', value: summary.pending, note: 'Awaiting officer action', color: 'var(--warning)' },
-              { label: 'In progress', value: summary.inProgress, note: 'Active field dispatch', color: 'var(--accent)' },
-              { label: 'Resolved', value: summary.resolved, note: `${resolveRate}% resolve rate`, color: 'var(--positive)' },
-            ].map((item) => (
-              <div key={item.label} className="cs-card" style={{ padding: 'var(--space-5)' }}>
-                <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{item.label}</div>
-                <div className="tabular-nums" style={{ fontSize: '30px', lineHeight: 1.1, fontWeight: 500, color: item.color, marginTop: 'var(--space-2)' }}>
-                  {item.value}
-                </div>
-                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: 'var(--space-2)' }}>{item.note}</div>
-              </div>
-            ))}
-          </div>
+          {summaryCards}
 
           <div className="cs-grid-asymmetric">
             <section className="cs-panel" style={{ padding: 'var(--space-6)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-3)', marginBottom: 'var(--space-5)' }}>
                 <div>
-                  <h2 style={{ fontSize: '16px', fontWeight: 500 }}>Reports vs resolved by department</h2>
+                  <h2 className="cs-heading">Reports vs resolved by department</h2>
                   <p style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '2px' }}>Comparison of total filed dockets against verified closures</p>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)', fontSize: '12px', color: 'var(--text-secondary)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)', fontSize: '13px', color: 'var(--text-secondary)' }}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ width: '10px', height: '10px', borderRadius: '2px', backgroundColor: '#d4d2c9' }} />
+                    <span style={{ width: '10px', height: '10px', borderRadius: '2px', backgroundColor: 'var(--chart-total)' }} />
                     Total filed
                   </span>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ width: '10px', height: '10px', borderRadius: '2px', backgroundColor: 'var(--accent)' }} />
+                    <span style={{ width: '10px', height: '10px', borderRadius: '2px', backgroundColor: 'var(--chart-resolved)' }} />
                     Resolved
                   </span>
                 </div>
@@ -310,26 +300,26 @@ const AdminDashboard = () => {
                 <div style={{ height: '280px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>No category data recorded yet</div>
               ) : (
                 <div style={{ width: '100%', overflowX: 'auto' }}>
-                  <svg viewBox={`0 0 ${Math.max(540, chartCategories.length * 108)} 290`} style={{ width: '100%', height: '290px', display: 'block' }} role="img" aria-label="Bar chart comparing total complaints and resolved complaints per category">
+                  <svg viewBox={`0 0 ${chartWidth} 290`} style={{ width: '100%', height: '290px', display: 'block' }} role="img" aria-label="Bar chart comparing total complaints and resolved complaints per category">
                     {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
                       const y = 230 - ratio * 190;
                       const tickVal = Math.round(maxChartValue * ratio);
                       return (
                         <g key={ratio}>
-                          <line x1="40" y1={y} x2={Math.max(520, chartCategories.length * 108 - 16)} y2={y} stroke="rgba(22, 23, 26, 0.08)" strokeDasharray={ratio === 0 ? undefined : '3 3'} />
-                          <text x="32" y={y + 4} textAnchor="end" fill="#6c7078" fontSize="11" fontFamily="IBM Plex Mono, monospace">{tickVal}</text>
+                          <line x1="40" y1={y} x2={chartWidth - 16} y2={y} stroke="var(--border)" strokeDasharray={ratio === 0 ? undefined : '3 3'} />
+                          <text x="32" y={y + 4} textAnchor="end" fill="var(--text-muted)" fontSize="13" fontFamily="IBM Plex Mono, monospace">{tickVal}</text>
                         </g>
                       );
                     })}
                     {chartCategories.map((cat, idx) => {
-                      const xCenter = 96 + idx * 104;
+                      const xCenter = 42 + chartSlot * (idx + 0.5);
                       const totalH = (cat.total / maxChartValue) * 190;
                       const resolvedH = (cat.resolved / maxChartValue) * 190;
                       return (
                         <g key={cat.name}>
-                          <rect x={xCenter - 22} y={230 - totalH} width="20" height={Math.max(2, totalH)} rx="3" fill="#d4d2c9" />
-                          <rect x={xCenter + 2} y={230 - resolvedH} width="20" height={Math.max(cat.resolved > 0 ? 2 : 0, resolvedH)} rx="3" fill="#1b4d89" />
-                          <text x={xCenter} y="254" textAnchor="middle" fill="#4e5259" fontSize="12" fontFamily="IBM Plex Sans, sans-serif">{cat.name}</text>
+                          <rect x={xCenter - 28} y={230 - totalH} width="26" height={Math.max(2, totalH)} rx="3" fill="var(--chart-total)" className="cs-bar" style={{ animationDelay: `${idx * 70}ms` }} />
+                          <rect x={xCenter + 2} y={230 - resolvedH} width="26" height={Math.max(cat.resolved > 0 ? 2 : 0, resolvedH)} rx="3" fill="var(--chart-resolved)" className="cs-bar" style={{ animationDelay: `${idx * 70 + 120}ms` }} />
+                          <text x={xCenter} y="254" textAnchor="middle" fill="var(--text-secondary)" fontSize="14" fontFamily="IBM Plex Sans, sans-serif">{cat.name}</text>
                         </g>
                       );
                     })}
@@ -341,16 +331,16 @@ const AdminDashboard = () => {
             <section className="cs-panel" style={{ padding: 'var(--space-6)', display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
               <div style={{ paddingBottom: 'var(--space-4)', borderBottom: '1px solid var(--border)' }}>
                 <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Overall resolution rate</div>
-                <div className="tabular-nums" style={{ fontSize: '32px', fontWeight: 500, color: 'var(--accent)', lineHeight: 1.1, marginTop: '6px' }}>{resolveRate}%</div>
-                <div className="tabular-nums" style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>{summary.resolved} of {summary.total} dockets closed</div>
+                <div className="tabular-nums" style={{ fontFamily: 'var(--font-display)', fontSize: '64px', fontWeight: 700, letterSpacing: '-0.03em', lineHeight: 1, marginTop: '6px' }}><CountUp value={resolveRate} suffix="%" /></div>
+                <div className="tabular-nums" style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '4px' }}>{summary.resolved} of {summary.total} dockets closed</div>
               </div>
               <div>
-                <h2 style={{ fontSize: '15px', fontWeight: 500, marginBottom: 'var(--space-3)' }}>Category breakdown</h2>
+                <h2 className="cs-heading" style={{ marginBottom: '14px' }}>Category breakdown</h2>
                 {categoryStats.length === 0 ? (
                   <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>No category stats available</div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-                    {categoryStats.map((stat, idx) => {
+                    {categoryStats.map((stat) => {
                       const pct = summary.total > 0 ? (stat.count / summary.total) * 100 : 0;
                       return (
                         <div key={stat._id} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
@@ -358,8 +348,8 @@ const AdminDashboard = () => {
                             <span style={{ fontWeight: 500 }}>{stat._id}</span>
                             <span className="mono" style={{ color: 'var(--text-secondary)' }}>{stat.count}</span>
                           </div>
-                          <div style={{ height: '6px', backgroundColor: 'var(--bg-raised)', borderRadius: '3px', overflow: 'hidden' }}>
-                            <div style={{ height: '100%', width: `${pct}%`, backgroundColor: idx === 0 ? 'var(--accent)' : '#9498a1', borderRadius: '3px' }} />
+                          <div className="cs-meter" style={{ marginTop: 0 }}>
+                            <span style={{ width: `${pct}%` }} />
                           </div>
                         </div>
                       );
@@ -375,7 +365,7 @@ const AdminDashboard = () => {
       {activeTab === 'Geospatial View' && (
         <div className="cs-panel" style={{ padding: 'var(--space-4)' }}>
           <MapView complaints={complaints} selectedComplaint={selectedComplaintForMap} height="560px" />
-          <div style={{ marginTop: 'var(--space-3)', fontSize: '12px', color: 'var(--text-muted)' }}>
+          <div style={{ marginTop: 'var(--space-3)', fontSize: '13px', color: 'var(--text-muted)' }}>
             Showing {complaints.filter((c) => c.location?.latitude && c.location?.longitude).length} mapped complaints
           </div>
         </div>
@@ -397,15 +387,15 @@ const AdminDashboard = () => {
               {auditLogs.length > 0 ? (
                 auditLogs.map((log) => (
                   <tr key={log._id}>
-                    <td>
-                      <span className="mono" style={{ fontSize: '12px', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                    <td data-label="Time">
+                      <span className="mono" style={{ fontSize: '13px', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
                         {new Date(log.createdAt).toLocaleString()}
                       </span>
                     </td>
-                    <td><span className="cs-kbd">{log.action}</span></td>
-                    <td>{log.actorId?.name || log.actorRole}</td>
-                    <td><span className="mono" style={{ fontSize: '12px' }}>{log.targetType}: {log.targetId || '—'}</span></td>
-                    <td><span className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{log.requestId || '—'}</span></td>
+                    <td data-label="Action"><span className="cs-kbd">{log.action}</span></td>
+                    <td data-label="Actor">{log.actorId?.name || log.actorRole}</td>
+                    <td data-label="Target"><span className="mono" style={{ fontSize: '13px' }}>{log.targetType}: {log.targetId || '—'}</span></td>
+                    <td data-label="Request ID"><span className="mono" style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{log.requestId || '—'}</span></td>
                   </tr>
                 ))
               ) : (
@@ -422,61 +412,48 @@ const AdminDashboard = () => {
 
       {activeTab === 'Complaints' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
-          <div className="cs-grid-4">
-            {[
-              { label: 'Total reports', value: summary.total, note: `${summary.highPriority} high priority`, color: 'var(--text-primary)' },
-              { label: 'Pending', value: summary.pending, note: 'Awaiting action', color: 'var(--warning)' },
-              { label: 'In progress', value: summary.inProgress, note: 'Assigned to field', color: 'var(--accent)' },
-              { label: 'Resolved', value: summary.resolved, note: `${resolveRate}% resolved`, color: 'var(--positive)' },
-            ].map((item) => (
-              <div key={item.label} className="cs-card" style={{ padding: 'var(--space-5)' }}>
-                <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{item.label}</div>
-                <div className="tabular-nums" style={{ fontSize: '30px', lineHeight: 1.1, fontWeight: 500, color: item.color, marginTop: 'var(--space-2)' }}>{item.value}</div>
-                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: 'var(--space-2)' }}>{item.note}</div>
-              </div>
-            ))}
-          </div>
+          {summaryCards}
 
-          <div className="cs-panel" style={{ padding: 'var(--space-4)', display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-secondary)', minWidth: '72px' }}>Status</span>
-              <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+          <div className="cs-filters">
+            <div className="cs-filter" role="group" aria-label="Status">
+              <span>Status</span>
+              <div className="cs-seg">
                 {['All', 'Pending', 'In Progress', 'Resolved'].map((status) => (
-                  <button key={status} type="button" onClick={() => setFilterStatus(status)} className={`cs-btn cs-btn-sm ${filterStatus === status ? 'cs-btn-primary' : 'cs-btn-secondary'}`}>
+                  <button key={status} type="button" onClick={() => setFilterStatus(status)} className={filterStatus === status ? 'is-active' : ''} aria-pressed={filterStatus === status}>
                     {status}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-secondary)', minWidth: '72px' }}>Priority</span>
-              <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+            <div className="cs-filter" role="group" aria-label="Priority">
+              <span>Priority</span>
+              <div className="cs-seg">
                 {['All', 'High', 'Medium', 'Low'].map((prio) => (
-                  <button key={prio} type="button" onClick={() => setFilterPriority(prio)} className={`cs-btn cs-btn-sm ${filterPriority === prio ? 'cs-btn-primary' : 'cs-btn-secondary'}`}>
+                  <button key={prio} type="button" onClick={() => setFilterPriority(prio)} className={filterPriority === prio ? 'is-active' : ''} aria-pressed={filterPriority === prio}>
                     {prio}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-secondary)', minWidth: '72px' }}>Category</span>
-              <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+            <div className="cs-filter" role="group" aria-label="Category">
+              <span>Category</span>
+              <div className="cs-seg">
                 {categories.map((cat) => (
-                  <button key={cat} type="button" onClick={() => setFilterCategory(cat)} className={`cs-btn cs-btn-sm ${filterCategory === cat ? 'cs-btn-primary' : 'cs-btn-secondary'}`}>
+                  <button key={cat} type="button" onClick={() => setFilterCategory(cat)} className={filterCategory === cat ? 'is-active' : ''} aria-pressed={filterCategory === cat}>
                     {cat}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
-              <label htmlFor="admin-filter-date" style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-secondary)', minWidth: '72px' }}>Date</label>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-                <input id="admin-filter-date" type="date" value={filterDate} onChange={(e) => setFilterDate(e.target.value)} className="cs-input" style={{ width: '164px', height: '32px', fontSize: '13px' }} />
+            <div className="cs-filter">
+              <label htmlFor="admin-filter-date">Date</label>
+              <div className="cs-filter-date">
+                <input id="admin-filter-date" type="date" value={filterDate} onChange={(e) => setFilterDate(e.target.value)} className="cs-input" style={{ width: '172px' }} />
                 {filterDate && (
-                  <button type="button" onClick={() => setFilterDate('')} className="cs-btn cs-btn-secondary cs-btn-sm">
+                  <button type="button" onClick={() => setFilterDate('')} className="cs-btn cs-btn-secondary" style={{ height: '44px' }}>
                     Clear
                   </button>
                 )}
@@ -501,30 +478,30 @@ const AdminDashboard = () => {
                 {filteredComplaints.length > 0 ? (
                   filteredComplaints.map((complaint) => (
                     <tr key={complaint._id}>
-                      <td><span className="mono" style={{ fontSize: '13px', fontWeight: 500 }}>{complaint.complaintId || 'N/A'}</span></td>
-                      <td><CategoryLabel category={complaint.category} /></td>
-                      <td><StatusTag label={complaint.priority || 'Medium'} tone={complaint.priority || 'Medium'} /></td>
-                      <td>
+                      <td data-label="Docket ID"><span className="mono" style={{ fontSize: '13px', fontWeight: 500 }}>{complaint.complaintId || 'N/A'}</span></td>
+                      <td data-label="Category"><CategoryLabel category={complaint.category} /></td>
+                      <td data-label="Priority"><StatusTag label={complaint.priority || 'Medium'} tone={complaint.priority || 'Medium'} /></td>
+                      <td data-label="Status">
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                           <StatusTag label={complaint.status} tone={complaint.status} />
                           {complaint.reRaisedFrom && (
-                            <span style={{ fontSize: '11px', color: 'var(--text-secondary)', padding: '2px 6px', borderRadius: 'var(--radius-xs)', border: '1px solid var(--border)', backgroundColor: 'var(--bg-raised)' }}>
+                            <span style={{ fontSize: '13px', color: 'var(--text-secondary)', padding: '2px 6px', borderRadius: 'var(--radius-xs)', border: '1px solid var(--border)', backgroundColor: 'var(--bg-raised)' }}>
                               Re-raised
                             </span>
                           )}
                         </div>
                       </td>
-                      <td style={{ maxWidth: '240px' }}>
+                      <td data-label="Address" style={{ maxWidth: '240px' }}>
                         <span style={{ display: 'block', fontSize: '13px', color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                           {complaint.address || 'N/A'}
                         </span>
                       </td>
-                      <td>
-                        <span className="mono" style={{ fontSize: '12px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                      <td data-label="Reported">
+                        <span className="mono" style={{ fontSize: '13px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
                           {new Date(complaint.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
                         </span>
                       </td>
-                      <td style={{ textAlign: 'right' }}>
+                      <td data-label="Action" style={{ textAlign: 'right' }}>
                         <button
                           type="button"
                           className="cs-btn cs-btn-secondary cs-btn-sm"
@@ -557,11 +534,11 @@ const AdminDashboard = () => {
           <div className="cs-modal" role="dialog" aria-modal="true" style={{ maxWidth: '880px', padding: 'var(--space-6)' }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 'var(--space-4)', borderBottom: '1px solid var(--border)', marginBottom: 'var(--space-5)' }}>
               <div>
-                <h2 style={{ fontSize: '18px', fontWeight: 500 }}>Complaint details</h2>
-                <div className="mono" style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>{selectedComplaint.complaintId}</div>
+                <h2 style={{ fontSize: '24px', fontWeight: 700 }}>Complaint details</h2>
+                <div className="mono" style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '2px' }}>{selectedComplaint.complaintId}</div>
               </div>
-              <button type="button" className="cs-btn cs-btn-ghost cs-btn-sm" style={{ width: '32px', padding: 0 }} onClick={() => setShowModal(false)} aria-label="Close modal">
-                <X size={16} strokeWidth={1.5} />
+              <button type="button" className="cs-btn cs-btn-ghost cs-btn-sm cs-btn-icon" onClick={() => setShowModal(false)} aria-label="Close modal">
+                <X size={16} strokeWidth={1.8} />
               </button>
             </div>
 
@@ -611,24 +588,24 @@ const AdminDashboard = () => {
                       }}
                       style={{ background: 'none', border: 'none', padding: 0, display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: 'var(--accent)', textAlign: 'right' }}
                     >
-                      <MapPin size={14} strokeWidth={1.5} style={{ flexShrink: 0 }} />
+                      <MapPin size={14} strokeWidth={1.8} style={{ flexShrink: 0 }} />
                       <span>{selectedComplaint.address || 'N/A'}</span>
                     </button>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '6px', fontSize: '12px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '6px', fontSize: '13px' }}>
                       {selectedComplaint.isVerified && (
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: 'var(--positive)' }}>
-                          <CheckCircle2 size={13} strokeWidth={1.5} />
+                          <CheckCircle2 size={13} strokeWidth={1.8} />
                           Verified
                         </span>
                       )}
                       {selectedComplaint.isAuthentic ? (
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: 'var(--accent)' }}>
-                          <ShieldCheck size={13} strokeWidth={1.5} />
+                          <ShieldCheck size={13} strokeWidth={1.8} />
                           Authentic
                         </span>
                       ) : (
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: 'var(--danger)' }}>
-                          <AlertTriangle size={13} strokeWidth={1.5} />
+                          <AlertTriangle size={13} strokeWidth={1.8} />
                           Unverified
                         </span>
                       )}
@@ -653,7 +630,7 @@ const AdminDashboard = () => {
 
             <div className="cs-grid-2" style={{ marginTop: 'var(--space-4)', gap: 'var(--space-4)' }}>
               <div className="cs-card" style={{ padding: 'var(--space-4)', backgroundColor: 'var(--bg-page)' }}>
-                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '8px' }}>Original evidence</div>
+                <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '8px' }}>Original evidence</div>
                 {selectedComplaint.image ? (
                   <button
                     type="button"
@@ -662,9 +639,9 @@ const AdminDashboard = () => {
                       setShowImagePreview(true);
                     }}
                     aria-label="Inspect full original photo"
-                    style={{ width: '100%', padding: 0, border: 'none', background: 'none' }}
+                    className="cs-photo" style={{ width: '100%', height: '210px' }}
                   >
-                    <img src={getMediaUrl(selectedComplaint.image)} alt="Original" style={{ width: '100%', height: '140px', objectFit: 'cover', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)' }} />
+                    <img src={getMediaUrl(selectedComplaint.image)} alt="Original" loading="lazy" />
                   </button>
                 ) : (
                   <div style={{ height: '140px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 'var(--radius-md)', border: '1px dashed var(--border-strong)', fontSize: '13px', color: 'var(--text-muted)' }}>No image provided</div>
@@ -672,7 +649,7 @@ const AdminDashboard = () => {
               </div>
 
               <div className="cs-card" style={{ padding: 'var(--space-4)', backgroundColor: 'var(--bg-page)' }}>
-                <div style={{ fontSize: '12px', color: 'var(--positive)', marginBottom: '8px' }}>Resolution proof</div>
+                <div style={{ fontSize: '13px', color: 'var(--positive)', marginBottom: '8px' }}>Resolution proof</div>
                 {selectedComplaint.resolvedImage ? (
                   <button
                     type="button"
@@ -681,9 +658,9 @@ const AdminDashboard = () => {
                       setShowImagePreview(true);
                     }}
                     aria-label="Inspect full resolution photo"
-                    style={{ width: '100%', padding: 0, border: 'none', background: 'none' }}
+                    className="cs-photo" style={{ width: '100%', height: '210px' }}
                   >
-                    <img src={getMediaUrl(selectedComplaint.resolvedImage)} alt="Resolved" style={{ width: '100%', height: '140px', objectFit: 'cover', borderRadius: 'var(--radius-md)', border: '1px solid var(--positive-border)' }} />
+                    <img src={getMediaUrl(selectedComplaint.resolvedImage)} alt="Resolved" loading="lazy" />
                   </button>
                 ) : (
                   <div style={{ height: '140px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 'var(--radius-md)', border: '1px dashed var(--border-strong)', fontSize: '13px', color: 'var(--text-muted)' }}>No resolution image yet</div>
@@ -700,7 +677,7 @@ const AdminDashboard = () => {
                       <Star
                         key={i}
                         size={14}
-                        strokeWidth={1.5}
+                        strokeWidth={1.8}
                         fill={i < selectedComplaint.feedback.rating ? 'currentColor' : 'none'}
                         style={{ color: i < selectedComplaint.feedback.rating ? 'var(--warning)' : 'var(--border-strong)' }}
                       />
@@ -713,7 +690,7 @@ const AdminDashboard = () => {
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-3)', marginTop: 'var(--space-6)', paddingTop: 'var(--space-4)', borderTop: '1px solid var(--border)' }}>
               <button type="button" className="cs-btn cs-btn-danger" onClick={() => setDeleteTargetId(selectedComplaint._id)}>
-                <Trash2 size={16} strokeWidth={1.5} />
+                <Trash2 size={16} strokeWidth={1.8} />
                 <span>Delete report</span>
               </button>
               <button type="button" className="cs-btn cs-btn-secondary" onClick={() => setShowModal(false)}>Close</button>
@@ -726,7 +703,7 @@ const AdminDashboard = () => {
         <div className="cs-modal-overlay" style={{ zIndex: 3100 }} onClick={() => setShowImagePreview(false)}>
           <div style={{ position: 'relative', maxWidth: '90vw', maxHeight: '88vh' }} onClick={(e) => e.stopPropagation()}>
             <button type="button" onClick={() => setShowImagePreview(false)} aria-label="Close image preview" className="cs-btn cs-btn-secondary cs-btn-sm" style={{ position: 'absolute', top: '12px', right: '12px', zIndex: 2 }}>
-              <X size={16} strokeWidth={1.5} />
+              <X size={16} strokeWidth={1.8} />
             </button>
             <img src={previewImageUrl} alt="Full resolution evidence" style={{ maxWidth: '90vw', maxHeight: '88vh', borderRadius: 'var(--radius-lg)', objectFit: 'contain', backgroundColor: 'var(--bg-dark)' }} />
           </div>

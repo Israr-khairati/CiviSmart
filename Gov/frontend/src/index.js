@@ -3,8 +3,11 @@ import ReactDOM from 'react-dom/client';
 import { BrowserRouter as Router, Route, Routes } from 'react-router-dom';
 import './styles/tokens.css';
 import './styles/global.css';
+import './styles/app.css';
 import './i18n/i18n';
 import ErrorBoundary from './components/ErrorBoundary';
+import PageLoader from './components/ui/PageLoader';
+import RouteTransition from './components/ui/RouteTransition';
 
 const LandingPage = lazy(() => import('./pages/LandingPage'));
 const AuthPage = lazy(() => import('./pages/AuthPage'));
@@ -15,28 +18,12 @@ const AdminPortal = lazy(() => import('./pages/AdminPortal'));
 const LegalPage = lazy(() => import('./pages/LegalPage'));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
 
-const PageLoader = () => (
-  <div
-    style={{
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      height: '100vh',
-      backgroundColor: 'var(--bg-page)',
-      color: 'var(--text-secondary)',
-      gap: '10px',
-    }}
-  >
-    <span className="cs-spinner" />
-    <span>Loading CiviSmart</span>
-  </div>
-);
-
 const root = ReactDOM.createRoot(document.getElementById('root'));
 root.render(
   <React.StrictMode>
     <ErrorBoundary>
       <Router>
+        <RouteTransition />
         <Suspense fallback={<PageLoader />}>
           <Routes>
             <Route path="/" element={<LandingPage />} />

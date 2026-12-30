@@ -18,6 +18,11 @@ const resources = {
   },
 };
 
+// Screen readers and script-specific type rules rely on the document language
+i18n.on('languageChanged', (language) => {
+  document.documentElement.lang = language;
+});
+
 i18n
   .use(LanguageDetector)
   .use(initReactI18next)

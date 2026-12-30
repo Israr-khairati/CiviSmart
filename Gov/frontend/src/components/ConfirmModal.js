@@ -46,7 +46,7 @@ const ConfirmModal = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-3)' }}>
-          <h2 id="confirm-modal-title" style={{ fontSize: '18px', fontWeight: 500, color: 'var(--text-primary)' }}>
+          <h2 id="confirm-modal-title" style={{ fontSize: '24px', fontWeight: 700, color: 'var(--text-primary)' }}>
             {title}
           </h2>
           <button
@@ -56,11 +56,11 @@ const ConfirmModal = ({
             onClick={() => !isBusy && onCancel()}
             aria-label="Close confirmation dialog"
           >
-            <X size={16} strokeWidth={1.5} />
+            <X size={16} strokeWidth={1.8} />
           </button>
         </div>
 
-        <p style={{ fontSize: '14px', color: 'var(--text-secondary)', lineHeight: 1.55, marginBottom: 'var(--space-6)' }}>
+        <p style={{ fontSize: '16px', color: 'var(--text-secondary)', marginBottom: 'var(--space-6)' }}>
           {message}
         </p>
 

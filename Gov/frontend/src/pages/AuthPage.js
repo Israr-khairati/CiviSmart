@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import {
   User,
@@ -17,6 +17,13 @@ import {
 import { useTranslation } from 'react-i18next';
 import BrandMark from '../components/BrandMark';
 import LanguageSelector from '../components/LanguageSelector';
+import CityScene from '../components/landing/CityScene';
+import { useCityFaults } from '../components/landing/useCityFaults';
+import PasswordInput, { PasswordRules } from '../components/ui/PasswordInput';
+import ThemeToggle from '../components/ui/ThemeToggle';
+import { useInView } from '../utils/motion';
+import '../styles/city.css';
+import '../styles/auth.css';
 import api from '../config/api';
 import { writeSessionUser } from '../utils/storage';
 
@@ -25,6 +32,10 @@ const AuthPage = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const isRegisterPage = location.pathname === '/register';
+
+  const sceneRef = useRef(null);
+  const sceneInView = useInView(sceneRef);
+  const { stages, dispatchCrew } = useCityFaults(sceneInView);
 
   const [mode, setMode] = useState('default'); // 'default' | 'forgot'
   const [loginData, setLoginData] = useState({ adharNumber: '', password: '' });
@@ -216,207 +227,88 @@ const AuthPage = () => {
     }
   };
 
+  const features = [
+    { icon: ShieldCheck, title: t('auth_feat_1_title'), desc: t('auth_feat_1_desc') },
+    { icon: MapPin, title: t('auth_feat_2_title'), desc: t('auth_feat_2_desc') },
+    { icon: Camera, title: t('auth_feat_3_title'), desc: t('auth_feat_3_desc') },
+  ];
+
   return (
-    <div style={{ minHeight: '100vh', backgroundColor: 'var(--bg-page)', display: 'flex', flexDirection: 'column' }}>
-      <style>{`
-        .ap-topbar {
-          height: 64px;
-          max-width: 1120px;
-          width: 100%;
-          margin: 0 auto;
-          padding: 0 var(--space-8);
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-        }
-        .ap-back-link {
-          display: inline-flex;
-          align-items: center;
-          gap: 8px;
-          font-size: 14px;
-          font-weight: 500;
-          color: var(--text-secondary);
-          text-decoration: none;
-          padding: 6px 10px;
-          margin-left: -10px;
-          border-radius: var(--radius-md);
-        }
-        .ap-back-link:hover { background-color: var(--bg-raised); color: var(--text-primary); }
-        .ap-main {
-          flex: 1;
-          width: 100%;
-          max-width: 1120px;
-          margin: 0 auto;
-          padding: var(--space-8) var(--space-8) var(--space-16);
-          display: grid;
-          grid-template-columns: minmax(0, 1fr) 440px;
-          gap: var(--space-12);
-          align-items: center;
-        }
-        .ap-input-wrap { position: relative; display: flex; align-items: center; }
-        .ap-input-icon { position: absolute; left: 12px; color: var(--text-muted); pointer-events: none; display: inline-flex; }
-        .ap-input { padding-left: 38px !important; }
-        .ap-tabs {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          padding: 4px;
-          background-color: var(--bg-raised);
-          border: 1px solid var(--border);
-          border-radius: var(--radius-md);
-          margin-bottom: var(--space-6);
-        }
-        .ap-tab {
-          height: 32px;
-          border-radius: var(--radius-sm);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 13px;
-          font-weight: 500;
-          text-decoration: none;
-          color: var(--text-secondary);
-        }
-        .ap-tab.is-active { background-color: var(--bg-surface); color: var(--text-primary); box-shadow: var(--shadow-xs); }
-        @media (max-width: 900px) {
-          .ap-main { grid-template-columns: minmax(0, 1fr); gap: var(--space-8); align-items: start; }
-        }
-        @media (max-width: 600px) {
-          .ap-topbar { padding: 0 var(--space-4); }
-          .ap-main { padding: var(--space-4) var(--space-4) var(--space-10); }
-        }
-      `}</style>
-
-      <header className="ap-topbar">
-        <Link to="/" className="ap-back-link">
-          <ArrowLeft size={16} strokeWidth={1.5} />
-          <span>{t('auth_back_home')}</span>
+    <div className="ap">
+      <aside className="ap-aside on-dark">
+        <Link to="/" className="lp-brand">
+          <BrandMark size={36} />
+          <span>CiviSmart</span>
         </Link>
-        <LanguageSelector />
-      </header>
+        <div ref={sceneRef} className={`ap-scene ${sceneInView ? '' : 'is-paused'}`}>
+          <CityScene stages={stages} onSelect={dispatchCrew} label={t('city_label')} />
+        </div>
+        <ul className="ap-features">
+          {features.map((item) => {
+            const Icon = item.icon;
+            return (
+              <li key={item.title}>
+                <Icon size={20} strokeWidth={1.8} aria-hidden="true" />
+                <div>
+                  <strong>{item.title}</strong>
+                  <span>{item.desc}</span>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </aside>
 
-      <main className="ap-main">
-        <div className="cs-enter" style={{ maxWidth: '460px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: 'var(--space-6)' }}>
-            <BrandMark size={28} />
-            <span style={{ fontSize: '18px', fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1 }}>
-              CiviSmart
-            </span>
+      <div className="ap-side">
+        <header className="ap-topbar">
+          <Link to="/" className="cs-btn cs-btn-ghost">
+            <ArrowLeft size={18} strokeWidth={1.8} />
+            <span>{t('auth_back_home')}</span>
+          </Link>
+          <div>
+            <ThemeToggle />
+            <LanguageSelector />
           </div>
+        </header>
 
-          <h1 style={{ fontSize: '36px', lineHeight: 1.12, fontWeight: 500, letterSpacing: '-0.02em', color: 'var(--text-primary)' }}>
+        <main key={mode === 'forgot' ? 'forgot' : location.pathname} className="ap-main cs-stagger">
+          <h1>
             {mode === 'forgot'
               ? 'Reset password'
               : isRegisterPage
               ? t('auth_create_account')
               : t('auth_welcome_back')}
           </h1>
-
-          <p style={{ marginTop: 'var(--space-3)', fontSize: '16px', lineHeight: 1.55, color: 'var(--text-secondary)' }}>
+          <p className="ap-lead">
             {mode === 'forgot'
               ? 'Verify your Aadhaar number and registered mobile OTP to set a new password.'
               : isRegisterPage
               ? t('auth_register_subtitle')
               : t('auth_login_subtitle')}
           </p>
-
-          <div
-            style={{
-              marginTop: 'var(--space-8)',
-              paddingTop: 'var(--space-6)',
-              borderTop: '1px solid var(--border)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 'var(--space-4)',
-            }}
-          >
-            {[
-              { icon: ShieldCheck, title: t('auth_feat_1_title'), desc: t('auth_feat_1_desc') },
-              { icon: MapPin, title: t('auth_feat_2_title'), desc: t('auth_feat_2_desc') },
-              { icon: Camera, title: t('auth_feat_3_title'), desc: t('auth_feat_3_desc') },
-            ].map((item, idx) => {
-              const Icon = item.icon;
-              return (
-                <div key={idx} style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'flex-start' }}>
-                  <span
-                    style={{
-                      width: '28px',
-                      height: '28px',
-                      borderRadius: 'var(--radius-sm)',
-                      backgroundColor: 'var(--bg-surface)',
-                      border: '1px solid var(--border)',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: 'var(--text-secondary)',
-                      flexShrink: 0,
-                      marginTop: '2px',
-                    }}
-                  >
-                    <Icon size={16} strokeWidth={1.5} />
-                  </span>
-                  <div>
-                    <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)' }}>{item.title}</div>
-                    <div style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '2px', lineHeight: 1.5 }}>
-                      {item.desc}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        <section
-          className="cs-panel cs-enter"
-          style={{ padding: 'var(--space-8)', boxShadow: 'var(--shadow-sm)', animationDelay: '60ms' }}
-        >
           {mode === 'forgot' ? (
-            <form onSubmit={handleResetSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+            <form onSubmit={handleResetSubmit} className="ap-form">
               {resetError && (
-                <div
-                  role="alert"
-                  style={{
-                    backgroundColor: 'var(--danger-bg)',
-                    color: 'var(--danger)',
-                    border: '1px solid var(--danger-border)',
-                    borderRadius: 'var(--radius-md)',
-                    padding: '10px 12px',
-                    fontSize: '13px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                  }}
-                >
-                  <AlertCircle size={16} strokeWidth={1.5} style={{ flexShrink: 0 }} />
+                <div role="alert" className="ap-notice is-error">
+                  <AlertCircle size={18} strokeWidth={1.8} />
                   <span>{resetError}</span>
                 </div>
               )}
               {resetSuccess && (
-                <div
-                  role="status"
-                  style={{
-                    backgroundColor: 'var(--positive-bg)',
-                    color: 'var(--positive)',
-                    border: '1px solid var(--positive-border)',
-                    borderRadius: 'var(--radius-md)',
-                    padding: '10px 12px',
-                    fontSize: '13px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                  }}
-                >
-                  <CheckCircle2 size={16} strokeWidth={1.5} style={{ flexShrink: 0 }} />
+                <div role="status" className="ap-notice is-ok">
+                  <CheckCircle2 size={18} strokeWidth={1.8} />
                   <span>{resetSuccess}</span>
                 </div>
               )}
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label htmlFor="reset-aadhar" style={{ fontSize: '13px', fontWeight: 500 }}>
+              <div className="ap-field">
+                <label htmlFor="reset-aadhar">
                   {t('auth_label_aadhar')}
                 </label>
                 <input
                   id="reset-aadhar"
+                  inputMode="numeric"
+                  autoComplete="off"
                   type="text"
                   className="cs-input mono"
                   value={resetData.adharNumber}
@@ -428,13 +320,15 @@ const AuthPage = () => {
                 />
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label htmlFor="reset-mobile" style={{ fontSize: '13px', fontWeight: 500 }}>
+              <div className="ap-field">
+                <label htmlFor="reset-mobile">
                   {t('auth_label_mobile')}
                 </label>
-                <div style={{ display: 'flex', gap: '8px' }}>
+                <div className="ap-otp-row">
                   <input
                     id="reset-mobile"
+                    inputMode="numeric"
+                    autoComplete="tel-national"
                     type="text"
                     className="cs-input mono"
                     value={resetData.mobileNumber}
@@ -447,7 +341,6 @@ const AuthPage = () => {
                   <button
                     type="button"
                     className="cs-btn cs-btn-secondary"
-                    style={{ height: '40px' }}
                     onClick={() => onSendOtp('reset_password')}
                     disabled={resetLoading || resendCooldown > 0}
                   >
@@ -457,12 +350,14 @@ const AuthPage = () => {
               </div>
 
               {resetOtpSent && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <label htmlFor="reset-otp" style={{ fontSize: '13px', fontWeight: 500 }}>
+                <div className="ap-field">
+                  <label htmlFor="reset-otp">
                     {t('auth_label_otp')}
                   </label>
                   <input
                     id="reset-otp"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
                     type="text"
                     className="cs-input mono"
                     value={resetData.otp}
@@ -474,13 +369,13 @@ const AuthPage = () => {
                 </div>
               )}
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label htmlFor="reset-password" style={{ fontSize: '13px', fontWeight: 500 }}>
+              <div className="ap-field">
+                <label htmlFor="reset-password">
                   New password
                 </label>
-                <input
+                <PasswordInput
                   id="reset-password"
-                  type="password"
+                  autoComplete="new-password"
                   className="cs-input"
                   value={resetData.newPassword}
                   onChange={(e) => setResetData({ ...resetData, newPassword: e.target.value })}
@@ -488,9 +383,10 @@ const AuthPage = () => {
                   minLength={8}
                   required
                 />
+                <PasswordRules value={resetData.newPassword} />
               </div>
 
-              <button type="submit" disabled={resetLoading} className="cs-btn cs-btn-lg cs-btn-accent" style={{ width: '100%' }}>
+              <button type="submit" disabled={resetLoading} className="cs-btn cs-btn-lg cs-btn-brand" style={{ width: '100%' }}>
                 {resetLoading ? 'Updating password' : 'Update password'}
               </button>
 
@@ -507,10 +403,11 @@ const AuthPage = () => {
             </form>
           ) : (
             <>
-              <div className="ap-tabs" role="tablist" aria-label="Authentication mode">
+              <div className={`ap-tabs ${isRegisterPage ? 'is-second' : ''}`}>
                 <Link
                   to="/login"
                   className={`ap-tab ${!isRegisterPage ? 'is-active' : ''}`}
+                  aria-current={!isRegisterPage ? 'page' : undefined}
                   onClick={() => setMode('default')}
                 >
                   {t('auth_btn_login')}
@@ -518,6 +415,7 @@ const AuthPage = () => {
                 <Link
                   to="/register"
                   className={`ap-tab ${isRegisterPage ? 'is-active' : ''}`}
+                  aria-current={isRegisterPage ? 'page' : undefined}
                   onClick={() => setMode('default')}
                 >
                   {t('nav_join')}
@@ -525,37 +423,25 @@ const AuthPage = () => {
               </div>
 
               {!isRegisterPage ? (
-                <form onSubmit={handleLoginSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+                <form onSubmit={handleLoginSubmit} className="ap-form">
                   {loginError && (
-                    <div
-                      role="alert"
-                      style={{
-                        backgroundColor: 'var(--danger-bg)',
-                        color: 'var(--danger)',
-                        border: '1px solid var(--danger-border)',
-                        borderRadius: 'var(--radius-md)',
-                        padding: '10px 12px',
-                        fontSize: '13px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '8px',
-                      }}
-                    >
-                      <AlertCircle size={16} strokeWidth={1.5} style={{ flexShrink: 0 }} />
+                    <div role="alert" className="ap-notice is-error">
+                      <AlertCircle size={18} strokeWidth={1.8} />
                       <span>{loginError}</span>
                     </div>
                   )}
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <label htmlFor="login-aadhar" style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)' }}>
+                  <div className="ap-field">
+                    <label htmlFor="login-aadhar">
                       {t('auth_label_aadhar_username')}
                     </label>
                     <div className="ap-input-wrap">
                       <span className="ap-input-icon">
-                        <User size={16} strokeWidth={1.5} />
+                        <User size={18} strokeWidth={1.8} />
                       </span>
                       <input
                         id="login-aadhar"
+                        autoComplete="username"
                         type="text"
                         className="cs-input ap-input"
                         value={loginData.adharNumber}
@@ -567,33 +453,26 @@ const AuthPage = () => {
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <label htmlFor="login-password" style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)' }}>
+                  <div className="ap-field">
+                    <div className="ap-label-row">
+                      <label htmlFor="login-password">
                         {t('auth_label_password')}
                       </label>
                       <button
                         type="button"
+                        className="cs-link"
                         onClick={() => setMode('forgot')}
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          padding: 0,
-                          fontSize: '12px',
-                          fontWeight: 500,
-                          color: 'var(--accent)',
-                        }}
                       >
                         Forgot password?
                       </button>
                     </div>
                     <div className="ap-input-wrap">
                       <span className="ap-input-icon">
-                        <Lock size={16} strokeWidth={1.5} />
+                        <Lock size={18} strokeWidth={1.8} />
                       </span>
-                      <input
+                      <PasswordInput
                         id="login-password"
-                        type="password"
+                        autoComplete="current-password"
                         className="cs-input ap-input"
                         value={loginData.password}
                         onChange={(e) => setLoginData({ ...loginData, password: e.target.value })}
@@ -606,81 +485,56 @@ const AuthPage = () => {
                   <button
                     type="submit"
                     disabled={loginLoading}
-                    className="cs-btn cs-btn-lg cs-btn-accent"
-                    style={{ width: '100%', marginTop: 'var(--space-2)' }}
+                    className="cs-btn cs-btn-lg cs-btn-brand"
+                    style={{ width: '100%', marginTop: '6px' }}
                   >
                     {loginLoading ? (
                       <>
-                        <span className="cs-spinner" style={{ borderTopColor: '#ffffff' }} />
+                        <span className="cs-spinner" />
                         <span>{t('auth_btn_authenticating')}</span>
                       </>
                     ) : (
                       <>
                         <span>{t('auth_btn_login')}</span>
-                        <ArrowRight size={16} strokeWidth={1.5} />
+                        <ArrowRight size={18} strokeWidth={1.8} />
                       </>
                     )}
                   </button>
 
-                  <p style={{ marginTop: 'var(--space-2)', textAlign: 'center', fontSize: '13px', color: 'var(--text-secondary)' }}>
+                  <p className="ap-foot">
                     {t('auth_footer_no_account')}{' '}
-                    <Link to="/register" style={{ color: 'var(--accent)', fontWeight: 500, textDecoration: 'none' }}>
+                    <Link to="/register" className="cs-link">
                       {t('auth_footer_register_now')}
                     </Link>
                   </p>
                 </form>
               ) : (
-                <form onSubmit={handleRegSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+                <form onSubmit={handleRegSubmit} className="ap-form">
                   {regError && (
-                    <div
-                      role="alert"
-                      style={{
-                        backgroundColor: 'var(--danger-bg)',
-                        color: 'var(--danger)',
-                        border: '1px solid var(--danger-border)',
-                        borderRadius: 'var(--radius-md)',
-                        padding: '10px 12px',
-                        fontSize: '13px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '8px',
-                      }}
-                    >
-                      <AlertCircle size={16} strokeWidth={1.5} style={{ flexShrink: 0 }} />
+                    <div role="alert" className="ap-notice is-error">
+                      <AlertCircle size={18} strokeWidth={1.8} />
                       <span>{regError}</span>
                     </div>
                   )}
 
                   {regSuccess && (
-                    <div
-                      role="status"
-                      style={{
-                        backgroundColor: 'var(--positive-bg)',
-                        color: 'var(--positive)',
-                        border: '1px solid var(--positive-border)',
-                        borderRadius: 'var(--radius-md)',
-                        padding: '10px 12px',
-                        fontSize: '13px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '8px',
-                      }}
-                    >
-                      <CheckCircle2 size={16} strokeWidth={1.5} style={{ flexShrink: 0 }} />
+                    <div role="status" className="ap-notice is-ok">
+                      <CheckCircle2 size={18} strokeWidth={1.8} />
                       <span>{regSuccess}</span>
                     </div>
                   )}
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <label htmlFor="reg-name" style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)' }}>
+                  <div className="ap-field">
+                    <label htmlFor="reg-name">
                       {t('auth_label_fullname')}
                     </label>
                     <div className="ap-input-wrap">
                       <span className="ap-input-icon">
-                        <User size={16} strokeWidth={1.5} />
+                        <User size={18} strokeWidth={1.8} />
                       </span>
                       <input
                         id="reg-name"
+                        autoComplete="name"
                         type="text"
                         name="name"
                         className="cs-input ap-input"
@@ -692,16 +546,18 @@ const AuthPage = () => {
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <label htmlFor="reg-aadhar" style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)' }}>
+                  <div className="ap-field">
+                    <label htmlFor="reg-aadhar">
                       {t('auth_label_aadhar')}
                     </label>
                     <div className="ap-input-wrap">
                       <span className="ap-input-icon">
-                        <CreditCard size={16} strokeWidth={1.5} />
+                        <CreditCard size={18} strokeWidth={1.8} />
                       </span>
                       <input
                         id="reg-aadhar"
+                        inputMode="numeric"
+                        autoComplete="off"
                         type="text"
                         name="adharNumber"
                         className="cs-input ap-input mono"
@@ -716,17 +572,19 @@ const AuthPage = () => {
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <label htmlFor="reg-mobile" style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)' }}>
+                  <div className="ap-field">
+                    <label htmlFor="reg-mobile">
                       {t('auth_label_mobile')}
                     </label>
-                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                      <div className="ap-input-wrap" style={{ flex: 1 }}>
+                    <div className="ap-otp-row">
+                      <div className="ap-input-wrap">
                         <span className="ap-input-icon">
-                          <Phone size={16} strokeWidth={1.5} />
+                          <Phone size={18} strokeWidth={1.8} />
                         </span>
                         <input
                           id="reg-mobile"
+                          inputMode="numeric"
+                          autoComplete="tel-national"
                           type="text"
                           name="mobileNumber"
                           className="cs-input ap-input mono"
@@ -744,7 +602,6 @@ const AuthPage = () => {
                         onClick={() => onSendOtp('register')}
                         disabled={regLoading || resendCooldown > 0}
                         className="cs-btn cs-btn-secondary"
-                        style={{ height: '40px' }}
                       >
                         {resendCooldown > 0 ? `${resendCooldown}s` : otpSent ? 'Resend' : t('auth_btn_send_otp')}
                       </button>
@@ -752,16 +609,18 @@ const AuthPage = () => {
                   </div>
 
                   {otpSent && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                      <label htmlFor="reg-otp" style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)' }}>
+                    <div className="ap-field">
+                      <label htmlFor="reg-otp">
                         {t('auth_label_otp')}
                       </label>
                       <div className="ap-input-wrap">
                         <span className="ap-input-icon">
-                          <KeyRound size={16} strokeWidth={1.5} />
+                          <KeyRound size={18} strokeWidth={1.8} />
                         </span>
                         <input
                           id="reg-otp"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
                           type="text"
                           name="otp"
                           className="cs-input ap-input mono"
@@ -775,17 +634,17 @@ const AuthPage = () => {
                     </div>
                   )}
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <label htmlFor="reg-password" style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)' }}>
+                  <div className="ap-field">
+                    <label htmlFor="reg-password">
                       {t('auth_label_password')}
                     </label>
                     <div className="ap-input-wrap">
                       <span className="ap-input-icon">
-                        <Lock size={16} strokeWidth={1.5} />
+                        <Lock size={18} strokeWidth={1.8} />
                       </span>
-                      <input
+                      <PasswordInput
                         id="reg-password"
-                        type="password"
+                        autoComplete="new-password"
                         name="password"
                         className="cs-input ap-input"
                         value={regData.password}
@@ -795,42 +654,43 @@ const AuthPage = () => {
                         required
                       />
                     </div>
+                    <PasswordRules value={regData.password} />
                   </div>
 
                   <button
                     type="submit"
                     disabled={regLoading || !otpSent || !regData.otp}
-                    className="cs-btn cs-btn-lg cs-btn-accent"
-                    style={{ width: '100%', marginTop: 'var(--space-2)' }}
+                    className="cs-btn cs-btn-lg cs-btn-brand"
+                    style={{ width: '100%', marginTop: '6px' }}
                   >
                     {regLoading ? (
                       <>
-                        <span className="cs-spinner" style={{ borderTopColor: '#ffffff' }} />
+                        <span className="cs-spinner" />
                         <span>{t('auth_btn_processing')}</span>
                       </>
                     ) : (
                       <>
                         <span>{t('auth_btn_register')}</span>
-                        <CheckCircle2 size={16} strokeWidth={1.5} />
+                        <CheckCircle2 size={18} strokeWidth={1.8} />
                       </>
                     )}
                   </button>
 
-                  <p style={{ textAlign: 'center', fontSize: '12px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                  <p className="ap-foot">
                     By creating an account, you agree to the{' '}
-                    <Link to="/terms" style={{ color: 'var(--accent)', textDecoration: 'underline' }}>
+                    <Link to="/terms" className="cs-link">
                       Terms
                     </Link>{' '}
                     and{' '}
-                    <Link to="/privacy" style={{ color: 'var(--accent)', textDecoration: 'underline' }}>
+                    <Link to="/privacy" className="cs-link">
                       Privacy Policy
                     </Link>
                     .
                   </p>
 
-                  <p style={{ textAlign: 'center', fontSize: '13px', color: 'var(--text-secondary)' }}>
+                  <p className="ap-foot">
                     {t('auth_footer_has_account')}{' '}
-                    <Link to="/login" style={{ color: 'var(--accent)', fontWeight: 500, textDecoration: 'none' }}>
+                    <Link to="/login" className="cs-link">
                       {t('auth_footer_login_instead')}
                     </Link>
                   </p>
@@ -838,8 +698,8 @@ const AuthPage = () => {
               )}
             </>
           )}
-        </section>
-      </main>
+        </main>
+      </div>
     </div>
   );
 };

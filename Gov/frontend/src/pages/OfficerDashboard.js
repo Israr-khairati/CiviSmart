@@ -2,20 +2,25 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ClipboardList,
+  CheckCheck,
+  HardHat,
+  Hourglass,
   Map as MapIcon,
-  CheckCircle2,
-  AlertCircle,
   ShieldCheck,
   AlertTriangle,
   MapPin,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import AppShell from '../components/AppShell';
+import PageLoader from '../components/ui/PageLoader';
+import PhotoDrop from '../components/ui/PhotoDrop';
+import StatCard from '../components/ui/StatCard';
+import Toast from '../components/ui/Toast';
 import { StatusTag, CategoryLabel } from '../components/StatusPill';
 import MapView from '../components/MapView';
 import ConfirmModal from '../components/ConfirmModal';
+import { toLocalDateKey } from '../utils/date';
 import api, { getMediaUrl } from '../config/api';
 import { readSessionUser, writeSessionUser, clearSessionUser } from '../utils/storage';
 
@@ -240,12 +245,7 @@ const OfficerDashboard = () => {
   };
 
   if (loading || !userInfo) {
-    return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', backgroundColor: 'var(--bg-page)', color: 'var(--text-secondary)', gap: '10px' }}>
-        <span className="cs-spinner" />
-        <span>Loading officer dashboard</span>
-      </div>
-    );
+    return <PageLoader label="Loading officer dashboard" />;
   }
 
   const filteredComplaints = complaints
@@ -254,7 +254,7 @@ const OfficerDashboard = () => {
       const priorityMatch = filterPriority === 'All' || c.priority === filterPriority;
       let dateMatch = true;
       if (filterDate) {
-        dateMatch = new Date(c.createdAt).toISOString().split('T')[0] === filterDate;
+        dateMatch = toLocalDateKey(c.createdAt) === filterDate;
       }
       return statusMatch && priorityMatch && dateMatch;
     })
@@ -294,89 +294,68 @@ const OfficerDashboard = () => {
         },
       ]}
     >
-      {notification && (
-        <div className="cs-toast" role="status">
-          {notification.type === 'success' ? (
-            <CheckCircle2 size={16} strokeWidth={1.5} style={{ color: 'var(--positive)', flexShrink: 0 }} />
-          ) : (
-            <AlertCircle size={16} strokeWidth={1.5} style={{ color: 'var(--danger)', flexShrink: 0 }} />
-          )}
-          <span>{notification.message}</span>
-        </div>
-      )}
+      <Toast notification={notification} />
 
       {activeView === 'map' ? (
         <div className="cs-panel" style={{ padding: 'var(--space-4)' }}>
           <MapView complaints={complaints} selectedComplaint={selectedComplaintForMap} height="560px" />
-          <div style={{ marginTop: 'var(--space-3)', fontSize: '12px', color: 'var(--text-muted)' }}>
+          <div style={{ marginTop: 'var(--space-3)', fontSize: '13px', color: 'var(--text-muted)' }}>
             Showing {complaints.filter((c) => c.location?.latitude && c.location?.longitude).length} mapped reports
           </div>
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
-          <div className="cs-grid-4">
-            {[
-              { label: 'Pending', value: stats.pending, note: 'Awaiting dispatch', color: 'var(--warning)' },
-              { label: 'In progress', value: stats.inProgress, note: 'Active field work', color: 'var(--accent)' },
-              { label: 'Resolved', value: stats.resolved, note: 'Closed with photo', color: 'var(--positive)' },
-              { label: 'Total assigned', value: stats.total, note: deptLabel, color: 'var(--text-primary)' },
-            ].map((item) => (
-              <div key={item.label} className="cs-card" style={{ padding: 'var(--space-5)' }}>
-                <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{item.label}</div>
-                <div className="tabular-nums" style={{ fontSize: '30px', lineHeight: 1.1, fontWeight: 500, color: item.color, marginTop: 'var(--space-2)' }}>
-                  {item.value}
-                </div>
-                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: 'var(--space-2)' }}>{item.note}</div>
-              </div>
-            ))}
+          <div className="cs-grid-4 cs-stats cs-stagger">
+            <StatCard label="Pending" value={stats.pending} note="Awaiting dispatch" icon={Hourglass} tone="warning" />
+            <StatCard label="In progress" value={stats.inProgress} note="Active field work" icon={HardHat} tone="info" />
+            <StatCard label="Resolved" value={stats.resolved} note="Closed with photo" icon={CheckCheck} tone="positive" />
+            <StatCard label="Total assigned" value={stats.total} note={deptLabel} icon={ClipboardList} />
           </div>
 
           <div className="cs-panel" style={{ padding: 'var(--space-4)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-3)' }}>
-              <h2 style={{ fontSize: '15px', fontWeight: 500 }}>Dispatch map</h2>
-              <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Select an address below to center</span>
+            <div className="cs-panel-head" style={{ marginBottom: '14px' }}>
+              <h2 className="cs-heading">Dispatch map</h2>
+              <span className="cs-sub">Select an address below to center</span>
             </div>
             <MapView complaints={complaints} selectedComplaint={selectedComplaintForMap} height="320px" />
           </div>
 
-          <div className="cs-panel" style={{ padding: 'var(--space-4)', display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-secondary)', minWidth: '64px' }}>Status</span>
-              <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+          <div className="cs-filters">
+            <div className="cs-filter" role="group" aria-label="Status">
+              <span>Status</span>
+              <div className="cs-seg">
                 {['All', 'Pending', 'In Progress', 'Resolved'].map((status) => (
-                  <button key={status} type="button" onClick={() => setFilterStatus(status)} className={`cs-btn cs-btn-sm ${filterStatus === status ? 'cs-btn-primary' : 'cs-btn-secondary'}`}>
+                  <button key={status} type="button" onClick={() => setFilterStatus(status)} className={filterStatus === status ? 'is-active' : ''} aria-pressed={filterStatus === status}>
                     {status}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-secondary)', minWidth: '64px' }}>Priority</span>
-              <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+            <div className="cs-filter" role="group" aria-label="Priority">
+              <span>Priority</span>
+              <div className="cs-seg">
                 {['All', 'High', 'Medium', 'Low'].map((prio) => (
-                  <button key={prio} type="button" onClick={() => setFilterPriority(prio)} className={`cs-btn cs-btn-sm ${filterPriority === prio ? 'cs-btn-primary' : 'cs-btn-secondary'}`}>
+                  <button key={prio} type="button" onClick={() => setFilterPriority(prio)} className={filterPriority === prio ? 'is-active' : ''} aria-pressed={filterPriority === prio}>
                     {prio}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
-              <label htmlFor="officer-filter-date" style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-secondary)', minWidth: '64px' }}>
-                Date
-              </label>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+            <div className="cs-filter">
+              <label htmlFor="officer-filter-date">Date</label>
+              <div className="cs-filter-date">
                 <input
                   id="officer-filter-date"
                   type="date"
                   value={filterDate}
                   onChange={(e) => setFilterDate(e.target.value)}
                   className="cs-input"
-                  style={{ width: '164px', height: '32px', fontSize: '13px' }}
+                  style={{ width: '172px' }}
                 />
                 {filterDate && (
-                  <button type="button" onClick={() => setFilterDate('')} className="cs-btn cs-btn-secondary cs-btn-sm">
+                  <button type="button" onClick={() => setFilterDate('')} className="cs-btn cs-btn-secondary" style={{ height: '44px' }}>
                     Clear
                   </button>
                 )}
@@ -402,37 +381,37 @@ const OfficerDashboard = () => {
                 {filteredComplaints.length > 0 ? (
                   filteredComplaints.map((complaint) => (
                     <tr key={complaint._id}>
-                      <td>
+                      <td data-label="Docket ID">
                         <div className="mono" style={{ fontSize: '13px', fontWeight: 500, whiteSpace: 'nowrap' }}>{complaint.complaintId}</div>
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px', marginTop: '2px', color: complaint.isAuthentic ? 'var(--accent)' : 'var(--danger)' }}>
-                          {complaint.isAuthentic ? <ShieldCheck size={13} strokeWidth={1.5} /> : <AlertTriangle size={13} strokeWidth={1.5} />}
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '13px', marginTop: '2px', color: complaint.isAuthentic ? 'var(--accent)' : 'var(--danger)' }}>
+                          {complaint.isAuthentic ? <ShieldCheck size={13} strokeWidth={1.8} /> : <AlertTriangle size={13} strokeWidth={1.8} />}
                           <span>{complaint.isAuthentic ? 'Authentic' : 'Unverified'}</span>
                         </div>
                       </td>
-                      <td><CategoryLabel category={complaint.category} /></td>
-                      <td>
+                      <td data-label="Category"><CategoryLabel category={complaint.category} /></td>
+                      <td data-label="Priority">
                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '4px' }}>
                           <StatusTag label={complaint.priority || 'Medium'} tone={complaint.priority || 'Medium'} />
                           {complaint.reRaisedFrom && (
-                            <span style={{ fontSize: '11px', color: 'var(--text-secondary)', padding: '2px 6px', borderRadius: 'var(--radius-xs)', border: '1px solid var(--border)', backgroundColor: 'var(--bg-raised)' }}>
+                            <span style={{ fontSize: '13px', color: 'var(--text-secondary)', padding: '2px 6px', borderRadius: 'var(--radius-xs)', border: '1px solid var(--border)', backgroundColor: 'var(--bg-raised)' }}>
                               Re-raised
                             </span>
                           )}
                         </div>
                       </td>
-                      <td><StatusTag label={complaint.status} tone={complaint.status} /></td>
-                      <td style={{ maxWidth: '240px' }}>
-                        <button type="button" onClick={() => handleAddressClick(complaint)} style={{ background: 'none', border: 'none', padding: 0, display: 'inline-flex', alignItems: 'flex-start', gap: '6px', fontSize: '13px', color: 'var(--accent)', textAlign: 'left' }}>
-                          <MapPin size={14} strokeWidth={1.5} style={{ flexShrink: 0, marginTop: '2px' }} />
+                      <td data-label="Status"><StatusTag label={complaint.status} tone={complaint.status} /></td>
+                      <td data-label="Address" style={{ maxWidth: '240px' }}>
+                        <button type="button" onClick={() => handleAddressClick(complaint)} className="cs-address">
+                          <MapPin size={14} strokeWidth={1.8} style={{ flexShrink: 0, marginTop: '2px' }} />
                           <span>{complaint.address || 'N/A'}</span>
                         </button>
                       </td>
-                      <td>
-                        <span className="mono" style={{ fontSize: '12px', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                      <td data-label="Reported">
+                        <span className="mono" style={{ fontSize: '13px', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
                           {new Date(complaint.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
                         </span>
                       </td>
-                      <td>
+                      <td data-label="Evidence">
                         {complaint.image ? (
                           <button
                             type="button"
@@ -441,15 +420,15 @@ const OfficerDashboard = () => {
                               setShowImagePreview(true);
                             }}
                             aria-label={`View evidence photo for ${complaint.complaintId}`}
-                            style={{ padding: 0, border: 'none', background: 'none' }}
+                            className="cs-photo" style={{ width: '56px', height: '56px', borderRadius: '10px' }}
                           >
-                            <img src={getMediaUrl(complaint.image)} alt="Evidence" style={{ width: '48px', height: '48px', borderRadius: 'var(--radius-md)', objectFit: 'cover', border: '1px solid var(--border)' }} />
+                            <img src={getMediaUrl(complaint.image)} alt="Evidence" loading="lazy" />
                           </button>
                         ) : (
-                          <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>None</span>
+                          <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>None</span>
                         )}
                       </td>
-                      <td style={{ textAlign: 'right' }}>
+                      <td data-label="Action" style={{ textAlign: 'right' }}>
                         <button
                           type="button"
                           className="cs-btn cs-btn-secondary cs-btn-sm"
@@ -482,11 +461,11 @@ const OfficerDashboard = () => {
           <div className="cs-modal" role="dialog" aria-modal="true" style={{ maxWidth: '820px', padding: 'var(--space-6)' }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 'var(--space-4)', borderBottom: '1px solid var(--border)', marginBottom: 'var(--space-5)' }}>
               <div>
-                <h2 style={{ fontSize: '18px', fontWeight: 500 }}>Complaint details</h2>
-                <div className="mono" style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>{selectedComplaint.complaintId}</div>
+                <h2 style={{ fontSize: '24px', fontWeight: 700 }}>Complaint details</h2>
+                <div className="mono" style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '2px' }}>{selectedComplaint.complaintId}</div>
               </div>
-              <button type="button" className="cs-btn cs-btn-ghost cs-btn-sm" style={{ width: '32px', padding: 0 }} onClick={() => setShowDetailModal(false)} aria-label="Close modal">
-                <X size={16} strokeWidth={1.5} />
+              <button type="button" className="cs-btn cs-btn-ghost cs-btn-sm cs-btn-icon" onClick={() => setShowDetailModal(false)} aria-label="Close modal">
+                <X size={16} strokeWidth={1.8} />
               </button>
             </div>
 
@@ -500,25 +479,25 @@ const OfficerDashboard = () => {
 
                 {(selectedComplaint.description || selectedComplaint.issueDescription) && (
                   <div className="cs-card" style={{ padding: 'var(--space-4)', backgroundColor: 'var(--bg-page)' }}>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '4px' }}>Description</div>
+                    <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '4px' }}>Description</div>
                     <div style={{ fontSize: '14px', lineHeight: 1.5 }}>{selectedComplaint.description || selectedComplaint.issueDescription}</div>
                   </div>
                 )}
 
                 <div className="cs-card" style={{ padding: 'var(--space-4)', backgroundColor: 'var(--bg-page)' }}>
-                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '4px' }}>Location</div>
+                  <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '4px' }}>Location</div>
                   <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', fontSize: '14px' }}>
-                    <MapPin size={16} strokeWidth={1.5} style={{ color: 'var(--text-muted)', flexShrink: 0, marginTop: '2px' }} />
+                    <MapPin size={16} strokeWidth={1.8} style={{ color: 'var(--text-muted)', flexShrink: 0, marginTop: '2px' }} />
                     <span>{selectedComplaint.address || 'N/A'}</span>
                   </div>
                 </div>
 
                 {Array.isArray(selectedComplaint.aiRecommendations) && selectedComplaint.aiRecommendations.length > 0 && (
                   <div>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '8px' }}>Dispatch recommendations</div>
+                    <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '8px' }}>Dispatch recommendations</div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                       {selectedComplaint.aiRecommendations.map((rec, idx) => (
-                        <div key={idx} style={{ fontSize: '13px', backgroundColor: 'var(--info-bg)', borderLeft: '3px solid var(--accent)', padding: '8px 12px', borderRadius: 'var(--radius-sm)' }}>
+                        <div key={idx} style={{ fontSize: '13px', backgroundColor: 'var(--info-bg)', padding: '10px 14px', borderRadius: 'var(--radius-md)' }}>
                           {rec}
                         </div>
                       ))}
@@ -543,20 +522,18 @@ const OfficerDashboard = () => {
                     ) : (
                       <div className="cs-card" style={{ padding: 'var(--space-4)', backgroundColor: 'var(--bg-page)' }}>
                         <div style={{ fontSize: '14px', fontWeight: 500, marginBottom: '4px' }}>Resolve issue</div>
-                        <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '12px' }}>Upload completion photograph to close this docket</div>
-                        <label htmlFor="detail-resolve-upload" style={{ display: 'block', fontSize: '12px', fontWeight: 500, marginBottom: '6px' }}>
-                          Completion photo (JPG/PNG up to 5 MB)
-                        </label>
-                        <input
-                          id="detail-resolve-upload"
-                          type="file"
-                          accept="image/jpeg,image/png"
-                          onChange={(e) => {
-                            handleImageChange(e.target.files?.[0]);
-                            setSelectedComplaintId(selectedComplaint._id);
-                          }}
-                          style={{ fontSize: '13px', marginBottom: '12px', width: '100%' }}
-                        />
+                        <div style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '12px' }}>Upload completion photograph to close this docket</div>
+                        <div style={{ marginBottom: '12px' }}>
+                          <PhotoDrop
+                            id="detail-resolve-upload"
+                            file={resolvedImage}
+                            busy={isCompressing}
+                            onSelect={(file) => {
+                              handleImageChange(file);
+                              setSelectedComplaintId(selectedComplaint._id);
+                            }}
+                          />
+                        </div>
                         <button
                           type="button"
                           className="cs-btn cs-btn-accent"
@@ -578,7 +555,7 @@ const OfficerDashboard = () => {
                     style={{ width: '100%' }}
                     onClick={() => setDeleteTargetId(selectedComplaint._id)}
                   >
-                    <Trash2 size={16} strokeWidth={1.5} />
+                    <Trash2 size={16} strokeWidth={1.8} />
                     <span>Delete complaint</span>
                   </button>
                 )}
@@ -586,7 +563,7 @@ const OfficerDashboard = () => {
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
                 <div className="cs-card" style={{ padding: 'var(--space-4)', backgroundColor: 'var(--bg-page)' }}>
-                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '8px' }}>Reported evidence</div>
+                  <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '8px' }}>Reported evidence</div>
                   {selectedComplaint.image ? (
                     <button
                       type="button"
@@ -595,9 +572,9 @@ const OfficerDashboard = () => {
                         setShowImagePreview(true);
                       }}
                       aria-label="Inspect full reported evidence"
-                      style={{ width: '100%', padding: 0, border: 'none', background: 'none' }}
+                      className="cs-photo" style={{ width: '100%', height: '210px' }}
                     >
-                      <img src={getMediaUrl(selectedComplaint.image)} alt="Evidence" style={{ width: '100%', height: '200px', objectFit: 'cover', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)' }} />
+                      <img src={getMediaUrl(selectedComplaint.image)} alt="Evidence" loading="lazy" />
                     </button>
                   ) : (
                     <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>No image provided</div>
@@ -605,7 +582,7 @@ const OfficerDashboard = () => {
                 </div>
 
                 <div className="cs-card" style={{ padding: 'var(--space-4)', backgroundColor: 'var(--bg-page)' }}>
-                  <div style={{ fontSize: '12px', color: selectedComplaint.resolvedImage ? 'var(--positive)' : 'var(--text-muted)', marginBottom: '8px' }}>
+                  <div style={{ fontSize: '13px', color: selectedComplaint.resolvedImage ? 'var(--positive)' : 'var(--text-muted)', marginBottom: '8px' }}>
                     Resolution evidence
                   </div>
                   {selectedComplaint.resolvedImage ? (
@@ -616,9 +593,9 @@ const OfficerDashboard = () => {
                         setShowImagePreview(true);
                       }}
                       aria-label="Inspect full resolution evidence"
-                      style={{ width: '100%', padding: 0, border: 'none', background: 'none' }}
+                      className="cs-photo" style={{ width: '100%', height: '210px' }}
                     >
-                      <img src={getMediaUrl(selectedComplaint.resolvedImage)} alt="Resolution" style={{ width: '100%', height: '200px', objectFit: 'cover', borderRadius: 'var(--radius-md)', border: '1px solid var(--positive-border)' }} />
+                      <img src={getMediaUrl(selectedComplaint.resolvedImage)} alt="Resolution" loading="lazy" />
                     </button>
                   ) : (
                     <div style={{ height: '160px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 'var(--radius-md)', border: '1px dashed var(--border-strong)', fontSize: '13px', color: 'var(--text-muted)' }}>
@@ -643,51 +620,25 @@ const OfficerDashboard = () => {
         >
           <div className="cs-modal" role="dialog" aria-modal="true" style={{ maxWidth: '460px', padding: 'var(--space-6)' }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-3)' }}>
-              <h2 style={{ fontSize: '18px', fontWeight: 500 }}>Resolve complaint</h2>
+              <h2 style={{ fontSize: '24px', fontWeight: 700 }}>Resolve complaint</h2>
               <button
                 type="button"
-                className="cs-btn cs-btn-ghost cs-btn-sm"
-                style={{ width: '32px', padding: 0 }}
+                className="cs-btn cs-btn-ghost cs-btn-sm cs-btn-icon"
                 onClick={() => {
                   setShowResolveModal(false);
                   setResolvedImage(null);
                 }}
                 aria-label="Close modal"
               >
-                <X size={16} strokeWidth={1.5} />
+                <X size={16} strokeWidth={1.8} />
               </button>
             </div>
             <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: 'var(--space-5)' }}>
               Upload a photograph showing the completed repair
             </p>
-            <label
-              htmlFor="resolve-upload"
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '8px',
-                padding: 'var(--space-6)',
-                borderRadius: 'var(--radius-lg)',
-                border: '1px dashed var(--border-strong)',
-                backgroundColor: 'var(--bg-page)',
-                cursor: 'pointer',
-                marginBottom: 'var(--space-5)',
-              }}
-            >
-              <input
-                type="file"
-                accept="image/jpeg,image/png"
-                onChange={(e) => handleImageChange(e.target.files?.[0])}
-                style={{ display: 'none' }}
-                id="resolve-upload"
-              />
-              <Upload size={18} strokeWidth={1.5} style={{ color: 'var(--text-muted)' }} />
-              <span style={{ fontSize: '14px', fontWeight: 500, color: resolvedImage ? 'var(--accent)' : 'var(--text-primary)' }}>
-                {resolvedImage ? resolvedImage.name : 'Select resolution image'}
-              </span>
-            </label>
+            <div style={{ marginBottom: 'var(--space-5)' }}>
+              <PhotoDrop id="resolve-upload" file={resolvedImage} busy={isCompressing} onSelect={handleImageChange} />
+            </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-3)' }}>
               <button
                 type="button"
@@ -713,7 +664,7 @@ const OfficerDashboard = () => {
         <div className="cs-modal-overlay" style={{ zIndex: 3100 }} onClick={() => setShowImagePreview(false)}>
           <div style={{ position: 'relative', maxWidth: '90vw', maxHeight: '88vh' }} onClick={(e) => e.stopPropagation()}>
             <button type="button" onClick={() => setShowImagePreview(false)} aria-label="Close image preview" className="cs-btn cs-btn-secondary cs-btn-sm" style={{ position: 'absolute', top: '12px', right: '12px', zIndex: 2 }}>
-              <X size={16} strokeWidth={1.5} />
+              <X size={16} strokeWidth={1.8} />
             </button>
             <img src={previewImageUrl} alt="Full resolution evidence" style={{ maxWidth: '90vw', maxHeight: '88vh', borderRadius: 'var(--radius-lg)', objectFit: 'contain', backgroundColor: 'var(--bg-dark)' }} />
           </div>

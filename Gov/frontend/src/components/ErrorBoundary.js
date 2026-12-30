@@ -18,56 +18,22 @@ class ErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div
-          style={{
-            minHeight: '100vh',
-            backgroundColor: 'var(--bg-page)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 'var(--space-6)',
-          }}
-        >
-          <div className="cs-panel" style={{ maxWidth: '460px', width: '100%', padding: 'var(--space-8)', textAlign: 'center' }}>
-            <div
-              style={{
-                width: '40px',
-                height: '40px',
-                borderRadius: 'var(--radius-md)',
-                backgroundColor: 'var(--danger-bg)',
-                color: 'var(--danger)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                marginBottom: 'var(--space-4)',
-              }}
-            >
-              <AlertCircle size={20} strokeWidth={1.5} />
-            </div>
-            <h1 style={{ fontSize: '20px', fontWeight: 500, color: 'var(--text-primary)' }}>
-              Something went wrong
-            </h1>
-            <p style={{ marginTop: 'var(--space-2)', fontSize: '14px', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-              The page encountered an unexpected error. Reload or return to the home page.
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'center', gap: 'var(--space-3)', marginTop: 'var(--space-6)' }}>
-              <button
-                type="button"
-                className="cs-btn cs-btn-secondary"
-                onClick={() => window.location.assign('/')}
-              >
-                Home
-              </button>
-              <button
-                type="button"
-                className="cs-btn cs-btn-accent"
-                onClick={() => window.location.reload()}
-              >
+        <main className="nf on-dark">
+          <div>
+            <AlertCircle size={64} strokeWidth={1.5} color="var(--marigold)" aria-hidden="true" />
+            <h1>Something went wrong</h1>
+            <p>The page encountered an unexpected error. Reload or return to the home page.</p>
+            <div className="nf-actions">
+              <button type="button" className="cs-btn cs-btn-lg cs-btn-brand" onClick={() => window.location.reload()}>
                 Reload page
+              </button>
+              <button type="button" className="cs-btn cs-btn-lg cs-btn-secondary" onClick={() => window.location.assign('/')}>
+                Home
               </button>
             </div>
           </div>
-        </div>
+          <div className="nf-road" aria-hidden="true" />
+        </main>
       );
     }
 

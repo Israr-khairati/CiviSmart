@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { buildMarkerOptions } from '../utils/mapMarker';
 import { useTranslation } from 'react-i18next';
 import ReactDOM from 'react-dom';
 import { Building2, MapPin, ChevronRight, Search } from 'lucide-react';
@@ -205,7 +206,10 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
       if (markerRef.current) {
         markerRef.current.setLatLng([newLat, newLng]);
       } else if (window.L) {
-        markerRef.current = window.L.marker([newLat, newLng], { draggable: true }).addTo(
+        markerRef.current = window.L.marker([newLat, newLng], {
+          draggable: true,
+          ...buildMarkerOptions(window.L),
+        }).addTo(
           mapInstance.current
         );
         markerRef.current.on('dragend', async (event) => {
@@ -290,7 +294,7 @@ const MapPicker = ({ onLocationSelect, initialLocation = null, externalSearchQue
         })
         .addTo(mapInstance.current);
 
-      markerRef.current = L.marker([lat, lng], { draggable: true }).addTo(mapInstance.current);
+      markerRef.current = L.marker([lat, lng], { draggable: true, ...buildMarkerOptions(L) }).addTo(mapInstance.current);
 
       mapInstance.current.on('click', async (e) => {
         const { lat: cLat, lng: cLng } = e.latlng;

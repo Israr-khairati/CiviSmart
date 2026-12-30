@@ -1,54 +1,63 @@
+/*
+ * CiviSmart theme: peacock teal, marigold and hibiscus.
+ * `.on-dark` applies the night palette to any subtree (hero, sidebar, footer)
+ * whatever the active theme is.
+ */
 :root {
-  /* Neutral ramp — Warm limestone drafting paper & slate ink */
-  --bg-page: #f6f5f1;
-  --bg-sidebar: #efeee9;
+  color-scheme: light;
+
+  /* Brand constants, the same in both themes */
+  --peacock-950: #03191d;
+  --peacock-900: #052a30;
+  --peacock-800: #073a42;
+  --peacock-700: #0a4f59;
+  --marigold: #ffb21a;
+  --marigold-deep: #f59300;
+  --on-marigold: #06252a;
+  --hibiscus: #ef5f4c;
+
+  --bg-page: #f5f9f8;
   --bg-surface: #ffffff;
-  --bg-raised: #f0efe9;
-  --bg-inset: #e7e5de;
-  --bg-dark: #16171a;
-  --bg-dark-raised: #222428;
+  --bg-raised: #ebf3f1;
+  --bg-inset: #d9e7e4;
+  --bg-dark: #052a30;
+  --bg-glass: rgba(255, 255, 255, 0.82);
 
-  /* Text roles — 3 deliberate tiers */
-  --text-primary: #16171a;
-  --text-secondary: #4e5259;
-  --text-muted: #6c7078;
-  --text-inverse: #f6f5f1;
-  --text-inverse-muted: #a3a6ad;
+  --text-primary: #06252a;
+  --text-secondary: #38565b;
+  --text-muted: #526d71;
+  --text-inverse: #f2faf8;
 
-  /* Hairlines & borders */
-  --border: rgba(22, 23, 26, 0.09);
-  --border-strong: rgba(22, 23, 26, 0.16);
-  --border-inverse: rgba(246, 245, 241, 0.12);
+  --border: rgba(6, 60, 68, 0.12);
+  --border-strong: rgba(6, 60, 68, 0.22);
 
-  /* Accent — Municipal Cobalt */
-  --accent: #1b4d89;
-  --accent-hover: #153e6f;
-  --accent-subtle: #edf2f8;
-  --accent-border: rgba(27, 77, 137, 0.22);
-  --focus-ring: rgba(27, 77, 137, 0.22);
+  --accent: #0a6b75;
+  --accent-hover: #07545c;
+  --accent-subtle: #dff1f0;
+  --accent-border: rgba(10, 107, 117, 0.28);
+  --on-accent: #ffffff;
+  --focus-ring: rgba(10, 107, 117, 0.22);
 
-  /* Toned semantic status colors */
-  --positive: #157347;
-  --positive-bg: #eef7f2;
-  --positive-border: rgba(21, 115, 71, 0.2);
+  --positive: #0d7a50;
+  --positive-bg: #e2f5ec;
+  --positive-border: rgba(13, 122, 80, 0.24);
+  --warning: #965400;
+  --warning-bg: #fff2d6;
+  --warning-border: rgba(196, 118, 0, 0.3);
+  --danger: #bb3526;
+  --danger-bg: #fdeae7;
+  --danger-border: rgba(187, 53, 38, 0.24);
+  --info: #1f5fae;
+  --info-bg: #e5effb;
+  --info-border: rgba(31, 95, 174, 0.24);
 
-  --warning: #9a5b13;
-  --warning-bg: #fbf5eb;
-  --warning-border: rgba(154, 91, 19, 0.22);
+  --chart-total: #b4cdca;
+  --chart-resolved: #0a6b75;
 
-  --danger: #b42318;
-  --danger-bg: #fdf1f0;
-  --danger-border: rgba(180, 35, 24, 0.2);
-
-  --info: #1b4d89;
-  --info-bg: #edf2f8;
-  --info-border: rgba(27, 77, 137, 0.2);
-
-  /* Typography */
-  --font-sans: 'IBM Plex Sans', 'Noto Sans Devanagari', 'Noto Sans Kannada', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: 'IBM Plex Sans', 'Anek Devanagari', 'Anek Kannada', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: 'Anek Latin', 'Anek Devanagari', 'Anek Kannada', 'IBM Plex Sans', sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Spacing scale (4px grid) */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -63,22 +72,71 @@
   --space-24: 96px;
   --space-32: 128px;
 
-  /* Radii & nested radius scale */
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-2xl: 22px;
 
-  /* Neutral shadows (light mode only) */
-  --shadow-xs: 0 1px 2px rgba(22, 23, 26, 0.05);
-  --shadow-sm: 0 2px 6px rgba(22, 23, 26, 0.05);
-  --shadow-md: 0 8px 24px rgba(22, 23, 26, 0.07);
-  --shadow-lg: 0 16px 40px rgba(22, 23, 26, 0.1);
+  --shadow-xs: 0 1px 2px rgba(4, 48, 54, 0.06);
+  --shadow-sm: 0 2px 4px rgba(4, 48, 54, 0.04), 0 6px 16px rgba(4, 48, 54, 0.06);
+  --shadow-md: 0 4px 10px rgba(4, 48, 54, 0.06), 0 16px 36px rgba(4, 48, 54, 0.12);
+  --shadow-lg: 0 8px 20px rgba(4, 48, 54, 0.1), 0 32px 72px rgba(4, 48, 54, 0.22);
 
-  /* Motion — single ease-out curve */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --duration-fast: 150ms;
-  --duration-menu: 180ms;
-  --duration-enter: 340ms;
+  --ease-spring: linear(0, 0.36 9%, 0.84 20%, 1.06 30%, 1.09 36%, 1.04 48%, 0.995 62%, 1);
+  --duration-fast: 170ms;
+  --duration-menu: 240ms;
+  --duration-enter: 620ms;
+}
+
+:root[data-theme='dark'],
+.on-dark {
+  color-scheme: dark;
+
+  --bg-page: #04191d;
+  --bg-surface: #08262b;
+  --bg-raised: #0d3238;
+  --bg-inset: #14424a;
+  --bg-glass: rgba(6, 32, 37, 0.8);
+
+  --text-primary: #edf8f6;
+  --text-secondary: #aecbca;
+  --text-muted: #87a8a8;
+
+  --border: rgba(180, 232, 228, 0.12);
+  --border-strong: rgba(180, 232, 228, 0.22);
+
+  --accent: #4fd0cc;
+  --accent-hover: #7ae0dc;
+  --accent-subtle: #0d3c42;
+  --accent-border: rgba(79, 208, 204, 0.32);
+  --on-accent: #03191d;
+  --focus-ring: rgba(79, 208, 204, 0.26);
+
+  --positive: #5fd6a2;
+  --positive-bg: #0b3a2e;
+  --positive-border: rgba(95, 214, 162, 0.28);
+  --warning: #ffc04d;
+  --warning-bg: #3b2d0c;
+  --warning-border: rgba(255, 192, 77, 0.28);
+  --danger: #ff8f7e;
+  --danger-bg: #42201c;
+  --danger-border: rgba(255, 143, 126, 0.3);
+  --info: #86b9ff;
+  --info-bg: #12305a;
+  --info-border: rgba(134, 185, 255, 0.3);
+
+  --chart-total: #2c5a61;
+  --chart-resolved: #4fd0cc;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 6px 16px rgba(0, 0, 0, 0.26);
+  --shadow-md: 0 16px 36px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 32px 72px rgba(0, 0, 0, 0.55);
+}
+
+.on-dark {
+  color: var(--text-primary);
 }

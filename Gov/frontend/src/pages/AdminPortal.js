@@ -6,14 +6,14 @@ import {
   Map as MapIcon,
   Users,
   UserPlus,
-  CheckCircle2,
-  AlertCircle,
   KeyRound,
   Copy,
   Check,
   X,
 } from 'lucide-react';
 import AppShell from '../components/AppShell';
+import PageLoader from '../components/ui/PageLoader';
+import Toast from '../components/ui/Toast';
 import { CategoryLabel, StatusTag } from '../components/StatusPill';
 import ConfirmModal from '../components/ConfirmModal';
 import api from '../config/api';
@@ -252,12 +252,7 @@ const AdminPortal = () => {
   };
 
   if (loading || !userInfo) {
-    return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', backgroundColor: 'var(--bg-page)', color: 'var(--text-secondary)', gap: '10px' }}>
-        <span className="cs-spinner" />
-        <span>Loading officer management</span>
-      </div>
-    );
+    return <PageLoader label="Loading officer management" />;
   }
 
   const renderOfficerFormFields = (isEdit) => (
@@ -345,27 +340,18 @@ const AdminPortal = () => {
       topActions={
         <button
           type="button"
-          className="cs-btn cs-btn-accent cs-btn-sm"
+          className="cs-btn cs-btn-brand"
           onClick={() => {
             resetForm();
             setShowAddModal(true);
           }}
         >
-          <UserPlus size={16} strokeWidth={1.5} />
+          <UserPlus size={16} strokeWidth={1.8} />
           <span>Add officer</span>
         </button>
       }
     >
-      {notification && (
-        <div className="cs-toast" role="status">
-          {notification.type === 'success' ? (
-            <CheckCircle2 size={16} strokeWidth={1.5} style={{ color: 'var(--positive)', flexShrink: 0 }} />
-          ) : (
-            <AlertCircle size={16} strokeWidth={1.5} style={{ color: 'var(--danger)', flexShrink: 0 }} />
-          )}
-          <span>{notification.message}</span>
-        </div>
-      )}
+      <Toast notification={notification} />
 
       <div className="cs-table-wrap">
         <table className="cs-table">
@@ -384,25 +370,30 @@ const AdminPortal = () => {
             {officers.length > 0 ? (
               officers.map((officer) => (
                 <tr key={officer._id}>
-                  <td style={{ fontWeight: 500 }}>{officer.name}</td>
-                  <td><CategoryLabel category={officer.department} /></td>
-                  <td>
-                    <span className="mono" style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
+                  <td data-label="Officer">
+                    <span className="cs-officer">
+                      <span className="cs-avatar" aria-hidden="true">{officer.name.charAt(0).toUpperCase()}</span>
+                      <strong>{officer.name}</strong>
+                    </span>
+                  </td>
+                  <td data-label="Department"><CategoryLabel category={officer.department} /></td>
+                  <td data-label="Aadhaar">
+                    <span className="mono" style={{ fontSize: '13px', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
                       {officer.adharMasked || `xxxx-xxxx-${officer.adharLast4 || 'xxxx'}`}
                     </span>
                   </td>
-                  <td>
+                  <td data-label="Mobile">
                     <span className="mono" style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
                       {officer.mobileNumber}
                     </span>
                   </td>
-                  <td>
+                  <td data-label="Status">
                     <StatusTag
                       label={officer.isSuspended ? 'Suspended' : 'Active'}
                       tone={officer.isSuspended ? 'High' : 'Resolved'}
                     />
                   </td>
-                  <td>
+                  <td data-label="Privileges">
                     <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
                       {officer.permissions?.canRead !== false && <span className="cs-kbd">Read</span>}
                       {officer.permissions?.canWrite !== false && <span className="cs-kbd">Write</span>}
@@ -413,8 +404,8 @@ const AdminPortal = () => {
                       )}
                     </div>
                   </td>
-                  <td>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
+                  <td data-label="Actions">
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px', flexWrap: 'wrap' }} className="cs-row-actions">
                       <button type="button" className="cs-btn cs-btn-secondary cs-btn-sm" onClick={() => handleEditClick(officer)}>
                         Edit
                       </button>
@@ -446,9 +437,9 @@ const AdminPortal = () => {
         <div className="cs-modal-overlay" onClick={() => setShowAddModal(false)}>
           <div className="cs-modal" role="dialog" aria-modal="true" style={{ maxWidth: '480px', padding: 'var(--space-6)' }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-5)' }}>
-              <h2 style={{ fontSize: '18px', fontWeight: 500 }}>Add department officer</h2>
-              <button type="button" className="cs-btn cs-btn-ghost cs-btn-sm" style={{ width: '32px', padding: 0 }} onClick={() => setShowAddModal(false)} aria-label="Close modal">
-                <X size={16} strokeWidth={1.5} />
+              <h2 style={{ fontSize: '24px', fontWeight: 700 }}>Add department officer</h2>
+              <button type="button" className="cs-btn cs-btn-ghost cs-btn-sm cs-btn-icon" onClick={() => setShowAddModal(false)} aria-label="Close modal">
+                <X size={16} strokeWidth={1.8} />
               </button>
             </div>
             <form onSubmit={handleAddOfficer} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
@@ -473,11 +464,10 @@ const AdminPortal = () => {
         >
           <div className="cs-modal" role="dialog" aria-modal="true" style={{ maxWidth: '480px', padding: 'var(--space-6)' }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-5)' }}>
-              <h2 style={{ fontSize: '18px', fontWeight: 500 }}>Edit department officer</h2>
+              <h2 style={{ fontSize: '24px', fontWeight: 700 }}>Edit department officer</h2>
               <button
                 type="button"
-                className="cs-btn cs-btn-ghost cs-btn-sm"
-                style={{ width: '32px', padding: 0 }}
+                className="cs-btn cs-btn-ghost cs-btn-sm cs-btn-icon"
                 onClick={() => {
                   setShowEditModal(false);
                   setSelectedOfficer(null);
@@ -485,7 +475,7 @@ const AdminPortal = () => {
                 }}
                 aria-label="Close modal"
               >
-                <X size={16} strokeWidth={1.5} />
+                <X size={16} strokeWidth={1.8} />
               </button>
             </div>
             <form onSubmit={handleUpdateOfficer} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
@@ -514,29 +504,29 @@ const AdminPortal = () => {
           <div className="cs-modal" role="dialog" aria-modal="true" style={{ maxWidth: '420px', padding: 'var(--space-6)' }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: 'var(--space-3)' }}>
               <span style={{ width: '32px', height: '32px', borderRadius: 'var(--radius-md)', backgroundColor: 'var(--positive-bg)', color: 'var(--positive)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-                <KeyRound size={16} strokeWidth={1.5} />
+                <KeyRound size={16} strokeWidth={1.8} />
               </span>
-              <h2 style={{ fontSize: '18px', fontWeight: 500 }}>Officer credentials ready</h2>
+              <h2 style={{ fontSize: '24px', fontWeight: 700 }}>Officer credentials ready</h2>
             </div>
             <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: 'var(--space-4)' }}>
               Share this one-time sign-in code with {createdOfficer.name}. They should update it after signing in.
             </p>
             <div className="cs-card" style={{ padding: 'var(--space-4)', backgroundColor: 'var(--bg-page)', display: 'flex', flexDirection: 'column', gap: 'var(--space-3)', marginBottom: 'var(--space-5)' }}>
               <div>
-                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Aadhaar account</div>
+                <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Aadhaar account</div>
                 <div className="mono" style={{ fontSize: '15px', fontWeight: 500, marginTop: '2px' }}>
                   {createdOfficer.adharMasked || `xxxx-xxxx-${createdOfficer.adharLast4 || 'xxxx'}`}
                 </div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                 <div>
-                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Temporary password</div>
+                  <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Temporary password</div>
                   <div className="mono" style={{ fontSize: '18px', fontWeight: 600, color: 'var(--accent)', marginTop: '2px' }}>
                     {createdOfficer.generatedPassword}
                   </div>
                 </div>
                 <button type="button" className="cs-btn cs-btn-secondary cs-btn-sm" onClick={handleCopyCode}>
-                  {copiedCode ? <Check size={14} strokeWidth={1.5} /> : <Copy size={14} strokeWidth={1.5} />}
+                  {copiedCode ? <Check size={14} strokeWidth={1.8} /> : <Copy size={14} strokeWidth={1.8} />}
                   <span>{copiedCode ? 'Copied' : 'Copy'}</span>
                 </button>
               </div>
